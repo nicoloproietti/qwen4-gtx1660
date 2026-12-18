@@ -1,0 +1,43 @@
+{
+  "arch": "qwen4exp",
+  "best": {
+    "chunk": 4096.0,
+    "mtp": 0.0,
+    "short": 32.0
+  },
+  "bytes": 13814210912,
+  "chunk": 4096,
+  "ctx": 131072,
+  "gpu": "NVIDIA GeForce GTX 1660 SUPER",
+  "measured": {
+    "decode_tok_s": 44.5,
+    "prefill_tok_s": 119.2
+  },
+  "mtp": 0,
+  "schema": 2,
+  "search": {
+    "elapsed_ms": 570968,
+    "samples_used": 20,
+    "score": 1.02,
+    "seed": 1,
+    "stop_reason": "converged"
+  },
+  "short": 32,
+  "workloads": [
+    {
+      "pp": 128,
+      "task": "prose",
+      "tg": 64
+    },
+    {
+      "pp": 512,
+      "task": "prose",
+      "tg": 64
+    },
+    {
+      "pp": 2048,
+      "task": "prose",
+      "tg": 64
+    }
+  ]
+}

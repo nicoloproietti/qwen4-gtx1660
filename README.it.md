@@ -115,9 +115,19 @@ Prove fatte (contesto 128k, KV q4, scrittura misurata a modello caldo):
 - **Mai** forzare `--vram-margin`: diventa un limite rigido e i prompt lunghi falliscono con
   "out of memory" (HTTP 500). 128 è fallito su un prompt da 6,9k token, e anche 320 insieme a
   `--spec-type ngram-mod`, che occupa VRAM in più.
-- La versione uncensored (abliterated) dello stesso modello: la calibrazione sceglie `mtp 0`
-  (la testa MTP originale non va d'accordo con i pesi modificati), quindi scrive circa il 10-20% più lenta
-  (testo 37-42, riscrittura file 34-37, contesto lungo 29-36 t/s, misurati con `--chunk 4096`).
+- La versione uncensored (abliterated, `Abiray/Qwen4-35B-A3B-GSQ-RCO-Uncensored-abliterated-GGUF`,
+  derivata da `OpenUncensored/Qwen4-35B-A3B-Uncensored`): la calibrazione a `--chunk 4096` sceglie
+  `mtp 0` (`calibration-qwen4-uncensored-iq2s.json`) perché il buffer di lettura da 1142 MB lascia
+  poca VRAM per MTP + esperti. Con `--chunk 2048` (~530 MB di VRAM recuperati, 2.278 esperti in GPU),
+  forzare `mtp = 1` nella sezione del modello in `router.conf` batte sia `mtp = 0` sia
+  `--spec-type ngram-mod` su tutti e tre i task, senza OOM sui prompt da 6,9k token:
+  - `mtp = 1` (attivo in `router.conf`): riscrittura file **43,4**, testo **40,2**, contesto lungo **37,8** t/s (lettura **523** t/s, 2.278 esperti in VRAM).
+  - `mtp = 0` (calibrazione base): riscrittura file 37,8, testo 40,0, contesto lungo 36,1 t/s (lettura 533 t/s, 2.505 esperti in VRAM).
+  - `spec-type = ngram-mod` (`draft_max = 8`, spegne MTP): riscrittura file 42,6, testo 35,8, contesto lungo 34,5 t/s (scende a 1.463 esperti in GPU).
+- `cache-ram = 6144` (dal default 4096 MB) tiene più checkpoint di conversazione in RAM host,
+  `slot-save-path = /srv/llm/strata/sessions` abilita il salvataggio `/slots` su disco e
+  `--allowed-hosts AISERVER_IP,aiserver` in `serve.sh` evita l'errore HTTP 403 `bad Host header`
+  quando si raggiunge `:8090` direttamente via Tailscale/LAN.
 
 Due modelli dallo stesso server: `serve.sh` usa `--router router.conf`. Il campo `model` della
 richiesta sceglie `qwen4-35b-a3b` o `qwen4-35b-a3b-uncensored` (ne resta caricato uno alla volta;
@@ -155,7 +165,7 @@ su disco andrebbe adattato a `/health` e `/slots`, oppure sostituito con `--prom
 - `model-fallback.js` + `model-fallback.json`: plugin per opencode 2.x che, in caso di errore 429,
   passa al modello successivo della catena (solo per i subagenti, mai per l'agente locale).
 
-Sostituire `AISERVER_IP` con l'indirizzo del server. Il provider elenca i due Qwen4 serviti da
+Sostituire `AISERVER_IP` con l'indirizzo del server (in `opencode/opencode.json` e `rustingstrata/serve.sh`). Il provider elenca i due Qwen4 serviti da
 `router.conf`. `strata/strata-qwen4.service` e `rustingstrata.service` citano altri due servizi
 Strata (Inkling, uncensored) che non fanno parte della repo.
 

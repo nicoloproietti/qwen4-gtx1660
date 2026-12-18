@@ -4,5 +4,7 @@
 RS=/srv/llm/rustingstrata
 export STRATA_NVRTC=$RS/nvrtc/libnvrtc.so LD_LIBRARY_PATH=$RS/nvrtc
 export STRATA_KV_HOST=all          # KV cache in host RAM: more VRAM for experts
-exec $RS/bin/rustingstrata serve --router $RS/router.conf --default-model qwen4-35b-a3b \
+exec $RS/bin/rustingstrata serve --router $RS/router.conf \
+  --default-model qwen4-35b-a3b-uncensored \
+  --allowed-hosts AISERVER_IP,aiserver \
   --addr 0.0.0.0:8090 --no-webui

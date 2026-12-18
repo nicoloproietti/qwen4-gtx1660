@@ -137,9 +137,20 @@ The model is the same GGUF Strata uses; no new download is needed. No root acces
   `--spec-type ngram-mod`, which needs extra VRAM.
 - `--tail-skip 6` skips the two lowest-ranked experts when they are not in VRAM. It is faster but
   approximate; its quality cost was not measured, so it is off by default.
-- The uncensored (abliterated) variant calibrates to `mtp 0`: the original MTP head no longer
-  matches the modified weights, so it decodes about 10-20% slower (prose 37-42, file rewrite 34-37,
-  long context 29-36 tok/s, measured with `--chunk 4096`).
+- The uncensored (abliterated) variant (`Abiray/Qwen4-35B-A3B-GSQ-RCO-Uncensored-abliterated-GGUF`,
+  derived from `OpenUncensored/Qwen4-35B-A3B-Uncensored`) calibrates to `mtp 0` at `--chunk 4096`
+  ([`calibration-qwen4-uncensored-iq2s.json`](rustingstrata/calibration-qwen4-uncensored-iq2s.json)),
+  where the 1142 MB prefill buffer leaves too little VRAM for MTP + experts. Once `--chunk 2048`
+  frees ~530 MB of VRAM (2,278 experts on GPU), overriding `mtp = 1` in `router.conf` beats both
+  the `mtp = 0` baseline and `--spec-type ngram-mod` across all three tasks without OOM on 6.9k-token
+  prompts:
+  - `mtp = 1` (active in `router.conf`): file rewrite **43.4**, prose **40.2**, long context **37.8** tok/s (prefill **523** tok/s, 2,278 experts in VRAM).
+  - `mtp = 0` (calibrated baseline): file rewrite 37.8, prose 40.0, long context 36.1 tok/s (prefill 533 tok/s, 2,505 experts in VRAM).
+  - `spec-type = ngram-mod` (`draft_max = 8`, turns MTP off): file rewrite 42.6, prose 35.8, long context 34.5 tok/s (drops GPU experts to 1,463).
+- `cache-ram = 6144` (up from the 4096 MB default) keeps more conversation checkpoints in host RAM
+  for opencode branches/edits, `slot-save-path = /srv/llm/strata/sessions` enables `/slots` disk
+  persistence, and `--allowed-hosts AISERVER_IP,aiserver` in `serve.sh` allows direct Tailscale/LAN
+  access to `:8090` without HTTP 403 `bad Host header` errors.
 
 ### Strata
 
@@ -191,7 +202,7 @@ left to do. With ~550 tok/s prefill it matters much less.
   429, moves the subagent to the next model in
   [`model-fallback.json`](opencode/model-fallback.json). It never switches the local agent.
 
-Replace `AISERVER_IP` with your server's address. The provider lists the two Qwen4 models served by
+Replace `AISERVER_IP` with your server's address (in `opencode/opencode.json` and `rustingstrata/serve.sh`). The provider lists the two Qwen4 models served by
 `router.conf`. `strata/strata-qwen4.service` and `rustingstrata.service` mention two other Strata
 units (Inkling, uncensored) that are not part of this repo.
 
