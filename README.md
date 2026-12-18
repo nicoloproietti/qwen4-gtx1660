@@ -92,6 +92,11 @@ Prove fatte (contesto 128k, KV q4, scrittura misurata a modello caldo):
 - La versione uncensored (abliterated) dello stesso modello: la calibrazione sceglie `mtp 0`
   (la testa MTP originale non va d'accordo con i pesi modificati), quindi scrive più lenta (~37-42 t/s).
 
+Due modelli dallo stesso server: `serve.sh` usa `--router router.conf`. Il campo `model` della
+richiesta sceglie `qwen4-35b-a3b` o `qwen4-35b-a3b-uncensored` (ne resta caricato uno alla volta;
+il cambio richiede circa 6 s). I flag sopra la prima sezione valgono per tutti i modelli, e ogni
+modello usa il proprio file di calibrazione.
+
 Passare da un motore all'altro (servizi utente in conflitto tra loro):
 
 ```
