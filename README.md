@@ -33,6 +33,23 @@ machine, and the scripts that produced them are in [`bench/`](bench/).
 For an agent that sends a 5-7k-token system prompt, reads files and command output on every turn,
 prefill speed dominates. In short chats the two engines are roughly even.
 
+## How it compares
+
+Other published results for Qwen4-35B-A3B at ~2-bit on machines in the same class (≤ 8 GB of VRAM
+or 16 GB of unified memory). The sources use different contexts and settings, so treat the numbers
+as positions, not exact comparisons.
+
+| Machine | Quant | Prefill | Decode | Source / notes |
+|---|---|---:|---:|---|
+| Mac mini M4, 16 GB, llama.cpp | UD-IQ2_XXS | 335 | ~31 | [benchmark matrix](https://github.com/lifeidle/qwen4-35b-a3b-benchmarks/blob/main/README.en.md) |
+| GTX 1660 SUPER, RustingStrata | UD-IQ2_XXS | ~315 | 38-44 (~54 with MTP) | [RustingStrata docs](https://github.com/RustingStudio/RustingStrata); 32 GB RAM, GPU locked at 1300 MHz |
+| **GTX 1660 SUPER, this repo** | **GSQ-RCO IQ2_S** | **~550** | **~50** (54-73 on Strata) | **16 GB RAM** |
+| RTX 4060 8 GB, Strata | GSQ-RCO IQ2_S | 510-570 | unclear | [llm-bench.io](https://llm-bench.io/models/qwen4-35b-a3b-gsq-rco-iq2-s), 64k context |
+| RTX 3070 Ti 8 GB, Strata 0.2.29 | GSQ-RCO IQ2_S | ~1500 | 74.9 (MTP) | [DEV article](https://dev.to/8gblab/qwen4-35b-a3b-hits-7486-toks-on-8gb-vram-the-gsq-rco-iq2s-recipe-with-the-two-config-files-21i3); 32 GB RAM, 8k context |
+
+This is the fastest GTX 1660 SUPER result found, with half the RAM of the other one. 8 GB RTX cards
+are still ahead: they have tensor cores and two more gigabytes for experts.
+
 ## Hardware
 
 | Component | Details |

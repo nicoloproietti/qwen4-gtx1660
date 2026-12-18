@@ -6,6 +6,23 @@ Appunti, configurazioni e script per far girare **Qwen4-35B-A3B** (MoE, ~3B para
 quantizzazione GSQ-RCO IQ2_S) su un PC fisso modesto, usato come server per **opencode** e Open WebUI.
 Tutto è misurato su questa macchina: i numeri sono reali e i test sono nella cartella `bench/`.
 
+## Confronto con altre macchine
+
+Altri risultati pubblicati per Qwen4-35B-A3B a ~2 bit su macchine della stessa fascia (≤ 8 GB di
+VRAM o 16 GB di memoria unificata). Le fonti usano contesti e impostazioni diversi: i numeri
+indicano la posizione relativa, non un confronto esatto.
+
+| Macchina | Quantizzazione | Lettura | Scrittura | Fonte / note |
+|---|---|---:|---:|---|
+| Mac mini M4, 16 GB, llama.cpp | UD-IQ2_XXS | 335 | ~31 | [tabella di benchmark](https://github.com/lifeidle/qwen4-35b-a3b-benchmarks/blob/main/README.en.md) |
+| GTX 1660 SUPER, RustingStrata | UD-IQ2_XXS | ~315 | 38-44 (~54 con MTP) | [documentazione RustingStrata](https://github.com/RustingStudio/RustingStrata); 32 GB di RAM, GPU bloccata a 1300 MHz |
+| **GTX 1660 SUPER, questa repo** | **GSQ-RCO IQ2_S** | **~550** | **~50** (54-73 con Strata) | **16 GB di RAM** |
+| RTX 4060 8 GB, Strata | GSQ-RCO IQ2_S | 510-570 | non chiaro | [llm-bench.io](https://llm-bench.io/models/qwen4-35b-a3b-gsq-rco-iq2-s), contesto 64k |
+| RTX 3070 Ti 8 GB, Strata 0.2.29 | GSQ-RCO IQ2_S | ~1500 | 74,9 (MTP) | [articolo DEV](https://dev.to/8gblab/qwen4-35b-a3b-hits-7486-toks-on-8gb-vram-the-gsq-rco-iq2s-recipe-with-the-two-config-files-21i3); 32 GB di RAM, contesto 8k |
+
+È il risultato più veloce trovato per una GTX 1660 SUPER, con metà della RAM dell'altro. Le RTX da
+8 GB restano avanti: hanno i tensor core e due gigabyte in più per gli esperti.
+
 ## Hardware
 
 | | |
