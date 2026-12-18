@@ -121,9 +121,9 @@ su disco andrebbe adattato a `/health` e `/slots`, oppure sostituito con `--prom
 
 ## opencode (`opencode/`)
 
-- `opencode.json`: agente `local` sul server; la lettura pesante (file lunghi, log, ricerche web)
-  va al subagente `reader` su un modello cloud gratuito, perché leggere in locale è lento.
-  Titoli disattivati, compattazione sul cloud.
+- `opencode.json`: agente `local` sul server, che legge da solo file e log (con RustingStrata la
+  lettura è veloce) e fa anche la compattazione. Solo le ricerche web vanno al subagente `reader`
+  su un modello cloud gratuito, che non ha accesso ai file locali. Titoli disattivati.
 - `model-fallback.js` + `model-fallback.json`: plugin per opencode 2.x che, in caso di errore 429,
   passa al modello successivo della catena (solo per i subagenti, mai per l'agente locale).
 

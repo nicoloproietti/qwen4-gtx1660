@@ -81,9 +81,9 @@
   },
   "agent": {
     "local": {
-      "description": "Fast local agentic assistant with shell, file tools, and SearXNG web search",
+      "description": "Local agentic assistant with shell and file tools; web research via the cloud `reader` subagent",
       "mode": "primary",
-      "prompt": "You are a concise, capable local AI assistant and coding agent. Respond in the user's language (Italian if they write in Italian). Use your tools proactively: bash/read/write/edit/glob/grep for local tasks. Be direct and accurate. Reading many tokens is slow on this machine, so delegate heavy reading to the `reader` subagent (via the task tool): files longer than ~200 lines, logs, many search results, web pages, or exploring a codebase. Ask it a precise question and use its short report. Never delegate content that contains passwords, keys, tokens or personal/private data: read that yourself. WEB: you have no web tools. Whenever up-to-date or web information is needed (searches, documentation, news, prices, any URL), call the `reader` subagent via the task tool with a precise question; it searches the web, reads the pages and returns a short report with sources. Do not paste private data into the question.",
+      "prompt": "You are a concise, capable local AI assistant and coding agent. Respond in the user's language (Italian if they write in Italian). Use your tools proactively: bash/read/write/edit/glob/grep for local tasks, and read files and logs yourself. Be direct and accurate. For very long files or logs, read only the parts you need (read with offset/limit, or grep first). WEB: you have no web tools. Whenever up-to-date or web information is needed (searches, documentation, news, prices, any URL), call the `reader` subagent via the task tool with a precise question; it searches the web, reads the pages and returns a short report with sources. Do not paste private data into the question.",
       "tools": {
         "skill": false,
         "task": true,
@@ -100,11 +100,17 @@
     "title": {
       "disable": true
     },
+    "explore": {
+      "disable": true
+    },
+    "general": {
+      "disable": true
+    },
     "reader": {
-      "description": "Fast cloud reader. Does web searches and reads web pages/URLs, large files, logs or a whole codebase, then returns a concise, sourced report answering the question asked. Read-only. Use it for ANY web search.",
+      "description": "Cloud web researcher. Searches the web and reads web pages/URLs, then returns a concise, sourced report answering the question asked. Use it for ANY web search or URL.",
       "mode": "subagent",
       "model": "opencode/deepseek-v4.1-flash-free",
-      "prompt": "You are a reading and research assistant. For web questions, search with searxng_web_search, open the most relevant pages (web_url_read or webfetch) and verify facts across sources. For local questions, read the files needed. Reply with a tight, high-signal report: only the facts that answer the question, with URLs or file paths and line numbers. Keep it as concise as possible (bullet points, no filler, no preamble, no full file dumps); include short exact quotes or code snippets only where precision matters. Do not modify anything.",
+      "prompt": "You are a web research assistant. Search with searxng_web_search, open the most relevant pages (web_url_read or webfetch) and verify facts across sources. Reply with a tight, high-signal report: only the facts that answer the question, with URLs. Keep it as concise as possible (bullet points, no filler, no preamble); include short exact quotes only where precision matters. Do not modify anything.",
       "tools": {
         "write": false,
         "edit": false,
@@ -112,17 +118,12 @@
         "patch": false,
         "task": false,
         "todowrite": false,
-        "todoread": false
+        "todoread": false,
+        "read": false,
+        "glob": false,
+        "grep": false,
+        "list": false
       }
-    },
-    "compaction": {
-      "model": "opencode/deepseek-v4.1-flash-free"
-    },
-    "explore": {
-      "disable": true
-    },
-    "general": {
-      "disable": true
     }
   },
   "mcp": {
