@@ -153,3 +153,7 @@ Sostituire `AISERVER_IP` con l'indirizzo del server.
 Con 6 GB di VRAM la scrittura è limitata dagli esperti che non ci stanno. Una GPU con più VRAM e
 con i tensor core (per esempio una RTX 3060 12 GB usata) è il salto più grande: nelle note di
 Strata un PC con 16 GB di RAM e una 3060 legge circa 1500 t/s e scrive circa 76 t/s.
+
+## Licenza
+
+[MIT](LICENSE). I modelli, Strata e RustingStrata hanno le proprie licenze.

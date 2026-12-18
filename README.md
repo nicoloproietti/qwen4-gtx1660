@@ -197,3 +197,7 @@ tensor cores is the biggest jump: Strata's release notes report a 16 GB-RAM PC w
   [PR #134](https://github.com/RustingStudio/RustingStrata/pull/134), the CUDA-core FMA path for GTX 16 cards.
 - [Strata](https://github.com/Niko1221/Strata), the engine this setup started on.
 - [opencode](https://opencode.ai) and [SearXNG](https://github.com/searxng/searxng).
+
+## License
+
+[MIT](LICENSE). The models, Strata and RustingStrata have their own licenses.
