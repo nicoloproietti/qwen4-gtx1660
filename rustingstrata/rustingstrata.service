@@ -1,6 +1,6 @@
 [Unit]
-Description=RustingStrata Qwen4-35B-A3B (test, replaces strata-qwen4 on :8090)
-Conflicts=strata-qwen4.service
+Description=RustingStrata LLM server: Qwen4-35B-A3B stock + uncensored router on :8090
+Conflicts=strata-qwen4.service strata-qwen4-uncensored.service strata-inkling.service
 
 [Service]
 ExecStart=/srv/llm/rustingstrata/serve.sh

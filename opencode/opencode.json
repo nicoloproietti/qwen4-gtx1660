@@ -5,7 +5,7 @@
   "provider": {
     "aiserver": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "AI Server (Strata)",
+      "name": "AI Server (RustingStrata)",
       "options": {
         "baseURL": "http://AISERVER_IP:8091/v1",
         "apiKey": "local"
@@ -39,27 +39,6 @@
             "input": [
               "text",
               "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "limit": {
-            "context": 131072,
-            "output": 8192
-          },
-          "options": {
-            "system_prompt": ""
-          },
-          "interleaved": {
-            "field": "reasoning_content"
-          }
-        },
-        "inkling-2-mini-sq-10": {
-          "name": "Inkling-2-Mini SQ-10 (128k)",
-          "modalities": {
-            "input": [
-              "text"
             ],
             "output": [
               "text"

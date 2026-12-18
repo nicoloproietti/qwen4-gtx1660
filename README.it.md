@@ -59,7 +59,8 @@ indicano la posizione relativa, non un confronto esatto.
 
 ## Strata (`strata/`)
 
-Profilo `qwen4-iq2s-mtp.json`, servizio utente `strata-qwen4.service`.
+Il motore usato prima di RustingStrata, ora tenuto come riserva. Profilo `qwen4-iq2s-mtp.json`,
+servizio utente `strata-qwen4.service`.
 
 Cosa ha funzionato:
 - `--spec 2` con MTP: ~41 → ~49 t/s rispetto a `--spec 4` (misurato su Windows, motore 0.1.77).
@@ -92,7 +93,9 @@ Carica lo stesso GGUF di Strata. Installazione senza sudo:
 4. `rustingstrata calibrate --model ... --ctx 131072 --kv q4` (circa 10 minuti). Il risultato va in
    `~/.cache/rusting_strata/strata-<nome del gguf>.json`; `calibration-qwen4-iq2s.json` è quello di
    questa macchina.
-5. Servizio utente: `rustingstrata.service` (adattare i percorsi in `serve.sh` e `router.conf`).
+5. Servizio utente avviato al boot: `rustingstrata.service` (adattare i percorsi in `serve.sh` e
+   `router.conf`), poi `systemctl --user enable --now rustingstrata` e `loginctl enable-linger`
+   (serve sudo) per farlo partire anche senza login.
 
 Prove fatte (contesto 128k, KV q4, scrittura misurata a modello caldo):
 
@@ -121,11 +124,12 @@ richiesta sceglie `qwen4-35b-a3b` o `qwen4-35b-a3b-uncensored` (ne resta caricat
 il cambio richiede circa 6 s). I flag sopra la prima sezione valgono per tutti i modelli, e ogni
 modello usa il proprio file di calibrazione.
 
-Passare da un motore all'altro (servizi utente in conflitto tra loro):
+RustingStrata è il motore definitivo; Strata resta installato come riserva (i due servizi sono in
+conflitto, quindi avviarne uno ferma l'altro):
 
 ```
-systemctl --user start rustingstrata    # ferma strata-qwen4 e prende la porta 8090
-systemctl --user start strata-qwen4     # torna a Strata
+systemctl --user start strata-qwen4     # passa temporaneamente a Strata
+systemctl --user start rustingstrata    # torna a RustingStrata
 ```
 
 ## Proxy di ibernazione (`proxy/`)
@@ -151,10 +155,9 @@ su disco andrebbe adattato a `/health` e `/slots`, oppure sostituito con `--prom
 - `model-fallback.js` + `model-fallback.json`: plugin per opencode 2.x che, in caso di errore 429,
   passa al modello successivo della catena (solo per i subagenti, mai per l'agente locale).
 
-Sostituire `AISERVER_IP` con l'indirizzo del server. La configurazione elenca anche Inkling-2-Mini,
-che funziona solo con Strata (formato `.strata`); con RustingStrata sono disponibili solo i due Qwen4
-di `router.conf`. `strata/strata-qwen4.service` cita altri due servizi Strata (Inkling, uncensored)
-che non fanno parte della repo.
+Sostituire `AISERVER_IP` con l'indirizzo del server. Il provider elenca i due Qwen4 serviti da
+`router.conf`. `strata/strata-qwen4.service` e `rustingstrata.service` citano altri due servizi
+Strata (Inkling, uncensored) che non fanno parte della repo.
 
 ## Sistema (`system/`)
 

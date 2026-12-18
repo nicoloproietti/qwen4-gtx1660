@@ -78,7 +78,7 @@ are still ahead: they have tensor cores and two more gigabytes for experts.
 ```
 .
 ├── rustingstrata/   serve.sh, router.conf, systemd unit, calibration result
-├── strata/          Strata profile and systemd unit (the previous engine)
+├── strata/          Strata profile and systemd unit (previous engine, kept as a fallback)
 ├── proxy/           hibernation proxy (Python, stdlib only) and its unit
 ├── opencode/        opencode config and a model-fallback plugin for opencode 2.x
 ├── bench/           prefill/decode benchmarks and A/B scripts
@@ -103,13 +103,15 @@ The model is the same GGUF Strata uses; no new download is needed. No root acces
    ```bash
    rustingstrata calibrate --model model/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf --ctx 131072 --kv q4
    ```
-5. **Run it** as a user service (adjust the paths in `serve.sh` and `router.conf`):
+5. **Run it** as a user service, started at boot (adjust the paths in `serve.sh` and `router.conf`):
    ```bash
    cp rustingstrata/rustingstrata.service ~/.config/systemd/user/
    systemctl --user daemon-reload
-   systemctl --user start rustingstrata     # stops strata-qwen4 and takes port 8090
-   systemctl --user start strata-qwen4      # switch back to Strata
+   systemctl --user enable --now rustingstrata
+   loginctl enable-linger "$USER"          # start user services without a login (needs sudo)
    ```
+   Strata stays installed as a fallback: `systemctl --user start strata-qwen4` stops RustingStrata
+   (the units conflict) and takes port 8090; `systemctl --user start rustingstrata` switches back.
 
 ## Tuning notes
 
@@ -141,7 +143,7 @@ The model is the same GGUF Strata uses; no new download is needed. No root acces
 
 ### Strata
 
-What helped:
+The engine used before RustingStrata, now kept as a fallback. What helped:
 
 | Change | Effect |
 |---|---|
@@ -189,10 +191,9 @@ left to do. With ~550 tok/s prefill it matters much less.
   429, moves the subagent to the next model in
   [`model-fallback.json`](opencode/model-fallback.json). It never switches the local agent.
 
-Replace `AISERVER_IP` with your server's address. The config also lists Inkling-2-Mini, which only
-Strata can serve (`.strata` format); with RustingStrata only the two Qwen4 models in `router.conf`
-are available. `strata/strata-qwen4.service` mentions two other Strata units (Inkling, uncensored)
-that are not part of this repo.
+Replace `AISERVER_IP` with your server's address. The provider lists the two Qwen4 models served by
+`router.conf`. `strata/strata-qwen4.service` and `rustingstrata.service` mention two other Strata
+units (Inkling, uncensored) that are not part of this repo.
 
 ## Benchmarks
 
