@@ -1,0 +1,9 @@
+{
+  "chain": [
+    "opencode/deepseek-v4.1-flash-free",
+    "opencode/mimo-v2.6-flash-free",
+    "opencode/hy4-flash-free",
+    "aiserver/qwen4-35b-a3b-uncensored"
+  ],
+  "cooldown_minutes": 5
+}

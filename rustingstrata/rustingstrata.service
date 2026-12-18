@@ -1,0 +1,11 @@
+[Unit]
+Description=RustingStrata Qwen4-35B-A3B (test, replaces strata-qwen4 on :8090)
+Conflicts=strata-qwen4.service
+
+[Service]
+ExecStart=/srv/llm/rustingstrata/serve.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

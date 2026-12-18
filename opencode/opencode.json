@@ -1,0 +1,143 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "aiserver/qwen4-35b-a3b-uncensored",
+  "default_agent": "local",
+  "provider": {
+    "aiserver": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "AI Server (Strata)",
+      "options": {
+        "baseURL": "http://AISERVER_IP:8091/v1",
+        "apiKey": "local"
+      },
+      "models": {
+        "qwen4-35b-a3b": {
+          "name": "Qwen4 35B-A3B (128k)",
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 131072,
+            "output": 8192
+          },
+          "options": {
+            "system_prompt": ""
+          },
+          "interleaved": {
+            "field": "reasoning_content"
+          }
+        },
+        "qwen4-35b-a3b-uncensored": {
+          "name": "Qwen4 35B-A3B Uncensored (128k)",
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 131072,
+            "output": 8192
+          },
+          "options": {
+            "system_prompt": ""
+          },
+          "interleaved": {
+            "field": "reasoning_content"
+          }
+        },
+        "inkling-2-mini-sq-10": {
+          "name": "Inkling-2-Mini SQ-10 (128k)",
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 131072,
+            "output": 8192
+          },
+          "options": {
+            "system_prompt": ""
+          },
+          "interleaved": {
+            "field": "reasoning_content"
+          }
+        }
+      }
+    }
+  },
+  "agent": {
+    "local": {
+      "description": "Fast local agentic assistant with shell, file tools, and SearXNG web search",
+      "mode": "primary",
+      "prompt": "You are a concise, capable local AI assistant and coding agent. Respond in the user's language (Italian if they write in Italian). Use your tools proactively: bash/read/write/edit/glob/grep for local tasks. Be direct and accurate. Reading many tokens is slow on this machine, so delegate heavy reading to the `reader` subagent (via the task tool): files longer than ~200 lines, logs, many search results, web pages, or exploring a codebase. Ask it a precise question and use its short report. Never delegate content that contains passwords, keys, tokens or personal/private data: read that yourself. WEB: you have no web tools. Whenever up-to-date or web information is needed (searches, documentation, news, prices, any URL), call the `reader` subagent via the task tool with a precise question; it searches the web, reads the pages and returns a short report with sources. Do not paste private data into the question.",
+      "tools": {
+        "skill": false,
+        "task": true,
+        "todowrite": false,
+        "todoread": false,
+        "question": false,
+        "websearch": false,
+        "lsp": false,
+        "batch": false,
+        "webfetch": false,
+        "searxng_*": false
+      }
+    },
+    "title": {
+      "disable": true
+    },
+    "reader": {
+      "description": "Fast cloud reader. Does web searches and reads web pages/URLs, large files, logs or a whole codebase, then returns a concise, sourced report answering the question asked. Read-only. Use it for ANY web search.",
+      "mode": "subagent",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "prompt": "You are a reading and research assistant. For web questions, search with searxng_web_search, open the most relevant pages (web_url_read or webfetch) and verify facts across sources. For local questions, read the files needed. Reply with a tight, high-signal report: only the facts that answer the question, with URLs or file paths and line numbers. Keep it as concise as possible (bullet points, no filler, no preamble, no full file dumps); include short exact quotes or code snippets only where precision matters. Do not modify anything.",
+      "tools": {
+        "write": false,
+        "edit": false,
+        "bash": false,
+        "patch": false,
+        "task": false,
+        "todowrite": false,
+        "todoread": false
+      }
+    },
+    "compaction": {
+      "model": "opencode/deepseek-v4.1-flash-free"
+    },
+    "explore": {
+      "disable": true
+    },
+    "general": {
+      "disable": true
+    }
+  },
+  "mcp": {
+    "searxng": {
+      "type": "local",
+      "command": [
+        "mcp-searxng"
+      ],
+      "enabled": true,
+      "environment": {
+        "SEARXNG_URL": "http://AISERVER_IP:8888"
+      }
+    }
+  },
+  "plugin": [
+    "opencode-tps-meter@latest"
+  ]
+}

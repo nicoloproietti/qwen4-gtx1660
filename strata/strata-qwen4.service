@@ -1,0 +1,17 @@
+[Unit]
+Description=Strata Qwen4-35B-A3B Local LLM Server (user service)
+After=network-online.target
+Conflicts=strata-inkling.service strata-qwen4-uncensored.service
+
+[Service]
+Type=simple
+WorkingDirectory=/srv/llm/strata
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=%h/.local/bin/strata serve --profile /srv/llm/strata/qwen4-iq2s-mtp.json --host 0.0.0.0 --port 8090 --parallel 1
+Restart=on-failure
+RestartSec=5
+LimitMEMLOCK=infinity
+LimitNOFILE=65536
+
+[Install]
+WantedBy=default.target
