@@ -6,6 +6,40 @@ Appunti, configurazioni e script per far girare **Qwen4-35B-A3B** (MoE, ~3B para
 quantizzazione GSQ-RCO IQ2_S) su un PC fisso modesto, usato come server per **opencode** e Open WebUI.
 Tutto è misurato su questa macchina: i numeri sono reali e i test sono nella cartella `bench/`.
 
+## Hardware
+
+| | |
+|---|---|
+| GPU | GTX 1660 SUPER 6 GB (Turing TU116, **senza tensor core**), PCIe 3.0 x16 |
+| CPU | Intel i5-10400 (6 core) |
+| RAM | 2×8 GB DDR4-3200 |
+| OS | Debian 13, server headless, raggiunto via Tailscale |
+
+## Schema
+
+```
+opencode (portatile) ──> proxy di ibernazione :8091 ──> motore :8090 (Strata oppure RustingStrata)
+                          (salvataggio e preriscaldamento solo con Strata)
+Open WebUI ───────────────────────────────────────────> motore :8090
+```
+
+## Risultato principale: il motore conta più di ogni parametro
+
+Le GTX 16xx dichiarano compute capability 7.5 come le RTX 20xx, ma non hanno tensor core.
+I motori che usano le istruzioni `mma` dei tensor core su queste schede vanno molto piano nella
+**lettura del prompt** (prefill). RustingStrata ha un percorso dedicato (CUDA-core FMA, PR #134)
+che si attiva da solo sulle GTX 16.
+
+| Motore | Lettura prompt (4k token) | Scrittura testo | Scrittura riscrittura file | Riscrittura di una funzione con ~6k token di contesto, tempo totale |
+|---|---|---|---|---|
+| Strata, motore 0.1.83 (profilo in `strata/`) | 89 t/s | 54 t/s | 73 t/s | 81 s |
+| RustingStrata 1.8.6 (`--chunk 2048`) | **~550 t/s** | 53 t/s | 50 t/s | **~17 s** |
+
+- Con Strata la GPU risulta "occupata al 100%" in lettura, ma assorbe ~65 W (contro ~110 W in
+  scrittura) con la memoria al 4%: la scheda è sottoutilizzata, il limite è il software.
+- Per opencode (prompt di sistema da 5-7k token, file, output dei comandi) RustingStrata è
+  nettamente meglio. Nelle chat brevi i due sono quasi alla pari.
+
 ## Confronto con altre macchine
 
 Altri risultati pubblicati per Qwen4-35B-A3B a ~2 bit su macchine della stessa fascia (≤ 8 GB di
@@ -23,48 +57,15 @@ indicano la posizione relativa, non un confronto esatto.
 È il risultato più veloce trovato per una GTX 1660 SUPER, con metà della RAM dell'altro. Le RTX da
 8 GB restano avanti: hanno i tensor core e due gigabyte in più per gli esperti.
 
-## Hardware
-
-| | |
-|---|---|
-| GPU | GTX 1660 SUPER 6 GB (Turing TU116, **senza tensor core**), PCIe 3.0 x16 |
-| CPU | Intel i5-10400 (6 core) |
-| RAM | 2×8 GB DDR4-3200 |
-| OS | Debian 13, server headless, raggiunto via Tailscale |
-
-## Schema
-
-```
-opencode (portatile) ──> proxy di ibernazione :8091 ──> motore :8090 (Strata oppure RustingStrata)
-Open WebUI ───────────────────────────────────────────> motore :8090
-```
-
-## Risultato principale: il motore conta più di ogni parametro
-
-Le GTX 16xx dichiarano compute capability 7.5 come le RTX 20xx, ma non hanno tensor core.
-I motori che usano le istruzioni `mma` dei tensor core su queste schede vanno molto piano nella
-**lettura del prompt** (prefill). RustingStrata ha un percorso dedicato (CUDA-core FMA, PR #134)
-che si attiva da solo sulle GTX 16.
-
-| Motore | Lettura prompt (4k token) | Scrittura testo | Scrittura riscrittura file | Riscrittura di una funzione con ~6k token di contesto, tempo totale |
-|---|---|---|---|---|
-| Strata 0.1.83 (profilo in `strata/`) | 89 t/s | 54 t/s | 73 t/s | 81 s |
-| RustingStrata 1.8.6 (`--chunk 2048`) | **~550 t/s** | 53 t/s | 50 t/s | **~17 s** |
-
-- Con Strata la GPU risulta "occupata al 100%" in lettura, ma assorbe ~65 W (contro ~110 W in
-  scrittura) con la memoria al 4%: la scheda è sottoutilizzata, il limite è il software.
-- Per opencode (prompt di sistema da 5-7k token, file, output dei comandi) RustingStrata è
-  nettamente meglio. Nelle chat brevi i due sono quasi alla pari.
-
 ## Strata (`strata/`)
 
 Profilo `qwen4-iq2s-mtp.json`, servizio utente `strata-qwen4.service`.
 
 Cosa ha funzionato:
-- `--spec 2` con MTP: ~41 → ~49 t/s rispetto a `--spec 4`.
+- `--spec 2` con MTP: ~41 → ~49 t/s rispetto a `--spec 4` (misurato su Windows, motore 0.1.77).
 - `--prompt-cache-every 2048` + `--prompt-cache-spread`: ritorno a una conversazione parcheggiata 70 s → 24 s.
 - `--conversation-cache-min-free-mib 768` (il default 2560 bloccava il parcheggio con 16 GB di RAM).
-- `STRATA_RAM_KEEP_GIB=4`: RAM disponibile 1,5 → 3-4 GB senza perdita di velocità.
+- `STRATA_RAM_KEEP_GIB=4`: RAM disponibile 1,5 → 2,6-3,8 GB senza perdita di velocità.
 - `slot_save_path`: salvataggio/ripristino delle conversazioni su disco (usato dal proxy).
 
 Cosa **non** ha cambiato niente (entro il rumore): `--spec 3`, `--spec-min-p` 0.2/0.5/0.65,
@@ -88,8 +89,10 @@ Carica lo stesso GGUF di Strata. Installazione senza sudo:
 3. Il GGUF a due parti: la seconda è la tabella n-gram (`Qwen4-35B-A3B-ngram-BF16.gguf`, 41 GB).
    RustingStrata la cerca come `...-00002-of-00002.gguf`, quindi basta una cartella con due link
    simbolici con quei nomi.
-4. `rustingstrata calibrate --model ... --ctx 131072 --kv q4` (circa 10 minuti), risultato in
-   `calibration-qwen4-iq2s.json`.
+4. `rustingstrata calibrate --model ... --ctx 131072 --kv q4` (circa 10 minuti). Il risultato va in
+   `~/.cache/rusting_strata/strata-<nome del gguf>.json`; `calibration-qwen4-iq2s.json` è quello di
+   questa macchina.
+5. Servizio utente: `rustingstrata.service` (adattare i percorsi in `serve.sh` e `router.conf`).
 
 Prove fatte (contesto 128k, KV q4, scrittura misurata a modello caldo):
 
@@ -106,10 +109,12 @@ Prove fatte (contesto 128k, KV q4, scrittura misurata a modello caldo):
   scrittura, perché gli esperti che non stanno in VRAM vengono calcolati sulla CPU.
 - `--chunk 2048` dimezza il buffer di lettura (1142 → 611 MB) e porta gli esperti in VRAM da 1787
   a 2378: +13% in scrittura, -5% in lettura.
-- **Mai** forzare `--vram-margin` (128 o 320): diventa un limite rigido e i prompt lunghi
-  falliscono con "out of memory" (HTTP 500).
+- **Mai** forzare `--vram-margin`: diventa un limite rigido e i prompt lunghi falliscono con
+  "out of memory" (HTTP 500). 128 è fallito su un prompt da 6,9k token, e anche 320 insieme a
+  `--spec-type ngram-mod`, che occupa VRAM in più.
 - La versione uncensored (abliterated) dello stesso modello: la calibrazione sceglie `mtp 0`
-  (la testa MTP originale non va d'accordo con i pesi modificati), quindi scrive più lenta (~37-42 t/s).
+  (la testa MTP originale non va d'accordo con i pesi modificati), quindi scrive circa il 10-20% più lenta
+  (testo 37-42, riscrittura file 34-37, contesto lungo 29-36 t/s, misurati con `--chunk 4096`).
 
 Due modelli dallo stesso server: `serve.sh` usa `--router router.conf`. Il campo `model` della
 richiesta sceglie `qwen4-35b-a3b` o `qwen4-35b-a3b-uncensored` (ne resta caricato uno alla volta;
@@ -146,7 +151,10 @@ su disco andrebbe adattato a `/health` e `/slots`, oppure sostituito con `--prom
 - `model-fallback.js` + `model-fallback.json`: plugin per opencode 2.x che, in caso di errore 429,
   passa al modello successivo della catena (solo per i subagenti, mai per l'agente locale).
 
-Sostituire `AISERVER_IP` con l'indirizzo del server.
+Sostituire `AISERVER_IP` con l'indirizzo del server. La configurazione elenca anche Inkling-2-Mini,
+che funziona solo con Strata (formato `.strata`); con RustingStrata sono disponibili solo i due Qwen4
+di `router.conf`. `strata/strata-qwen4.service` cita altri due servizi Strata (Inkling, uncensored)
+che non fanno parte della repo.
 
 ## Sistema (`system/`)
 

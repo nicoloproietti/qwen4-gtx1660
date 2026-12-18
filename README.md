@@ -17,9 +17,9 @@ machine, and the scripts that produced them are in [`bench/`](bench/).
   cards and reads prompts at ~550 tok/s instead of 89.
 - **~50 tok/s generation** with 128k context, after moving the KV cache to host RAM and halving
   the prefill chunk so that more experts fit in VRAM.
-- **Hibernation proxy**: saves the live conversation to disk and restores it, so switching
+- **Hibernation proxy** (Strata): saves the live conversation to disk and restores it, so switching
   sessions or restarting the engine does not mean re-reading 30-100k tokens.
-- **Prewarm**: after an engine restart, the first new opencode session starts in 9 s instead of 67 s.
+- **Prewarm** (Strata): after an engine restart, the first new opencode session starts in 9 s instead of 67 s.
 - **Two models from one server**: the stock and the uncensored Qwen4 behind a router, selected by
   the `model` field of each request.
 
@@ -27,7 +27,7 @@ machine, and the scripts that produced them are in [`bench/`](bench/).
 
 | Engine | Prefill (4k-token prompt) | Decode, prose | Decode, file rewrite | Rewrite a function with ~6k tokens of context (wall time) |
 |---|---:|---:|---:|---:|
-| Strata 0.1.83 ([profile](strata/qwen4-iq2s-mtp.json)) | 89 tok/s | 54 tok/s | 73 tok/s | 81 s |
+| Strata, engine 0.1.83 ([profile](strata/qwen4-iq2s-mtp.json)) | 89 tok/s | 54 tok/s | 73 tok/s | 81 s |
 | **RustingStrata 1.8.6** ([`serve.sh`](rustingstrata/serve.sh)) | **~550 tok/s** | 53 tok/s | 50 tok/s | **~17 s** |
 
 For an agent that sends a 5-7k-token system prompt, reads files and command output on every turn,
@@ -65,9 +65,10 @@ are still ahead: they have tensor cores and two more gigabytes for experts.
 ┌────────────┐       ┌──────────────────────┐       ┌──────────────────────────────┐
 │  opencode  │──────▶│  hibernation proxy   │──────▶│  engine on :8090             │
 │  (laptop)  │       │  :8091               │       │  RustingStrata (router) or   │
-└────────────┘       │  save/restore, warm  │       │  Strata                      │
-                     └──────────────────────┘       └──────────────────────────────┘
-┌────────────┐                                                   ▲
+└────────────┘       │  save/restore + warm │       │  Strata                      │
+                     │  (Strata only)       │       └──────────────────────────────┘
+                     └──────────────────────┘                    ▲
+┌────────────┐                                                   │
 │ Open WebUI │───────────────────────────────────────────────────┘
 └────────────┘
 ```
@@ -96,11 +97,13 @@ The model is the same GGUF Strata uses; no new download is needed. No root acces
 3. **Name the shards**: the second part of the GGUF is the 41 GB n-gram table
    (`Qwen4-35B-A3B-ngram-BF16.gguf`). RustingStrata looks for `...-00002-of-00002.gguf`, so create a
    folder with two symlinks using those names.
-4. **Calibrate once** (about 10 minutes per model):
+4. **Calibrate once** (about 10 minutes per model; the result goes to
+   `~/.cache/rusting_strata/strata-<gguf name>.json`, and
+   [`calibration-qwen4-iq2s.json`](rustingstrata/calibration-qwen4-iq2s.json) is this machine's):
    ```bash
    rustingstrata calibrate --model model/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf --ctx 131072 --kv q4
    ```
-5. **Run it** as a user service:
+5. **Run it** as a user service (adjust the paths in `serve.sh` and `router.conf`):
    ```bash
    cp rustingstrata/rustingstrata.service ~/.config/systemd/user/
    systemctl --user daemon-reload
@@ -128,11 +131,13 @@ The model is the same GGUF Strata uses; no new download is needed. No root acces
   `--chunk 2048` halves the prefill buffer (1142 → 611 MB), raising the experts on the GPU from
   1787 to 2378 (+13% decode, −5% prefill).
 - **Do not force `--vram-margin`.** Once given, it becomes a hard floor, and long prompts fail with
-  "out of memory" (HTTP 500). Both 128 and 320 failed on a 6.9k-token prompt.
+  "out of memory" (HTTP 500). 128 failed on a 6.9k-token prompt, and so did 320 combined with
+  `--spec-type ngram-mod`, which needs extra VRAM.
 - `--tail-skip 6` skips the two lowest-ranked experts when they are not in VRAM. It is faster but
   approximate; its quality cost was not measured, so it is off by default.
 - The uncensored (abliterated) variant calibrates to `mtp 0`: the original MTP head no longer
-  matches the modified weights, so it decodes at ~37-42 tok/s.
+  matches the modified weights, so it decodes about 10-20% slower (prose 37-42, file rewrite 34-37,
+  long context 29-36 tok/s, measured with `--chunk 4096`).
 
 ### Strata
 
@@ -140,10 +145,10 @@ What helped:
 
 | Change | Effect |
 |---|---|
-| `--spec 2` with MTP | ~41 → ~49 tok/s decode compared with `--spec 4` |
+| `--spec 2` with MTP | ~41 → ~49 tok/s decode compared with `--spec 4` (measured on Windows, engine 0.1.77) |
 | `--prompt-cache-every 2048` + `--prompt-cache-spread` | returning to a parked conversation: 70 s → 24 s |
 | `--conversation-cache-min-free-mib 768` | the default (2560) prevented parking on a 16 GB machine |
-| `STRATA_RAM_KEEP_GIB=4` | available RAM 1.5 → 3-4 GB at no speed cost |
+| `STRATA_RAM_KEEP_GIB=4` | available RAM 1.5 → 2.6-3.8 GB at no speed cost |
 | `slot_save_path` | conversation save/restore to disk, used by the proxy |
 
 What made no measurable difference: `--spec 3`, `--spec-min-p` 0.2/0.5/0.65, `--mtp-q4 proj`,
@@ -184,7 +189,10 @@ left to do. With ~550 tok/s prefill it matters much less.
   429, moves the subagent to the next model in
   [`model-fallback.json`](opencode/model-fallback.json). It never switches the local agent.
 
-Replace `AISERVER_IP` with your server's address.
+Replace `AISERVER_IP` with your server's address. The config also lists Inkling-2-Mini, which only
+Strata can serve (`.strata` format); with RustingStrata only the two Qwen4 models in `router.conf`
+are available. `strata/strata-qwen4.service` mentions two other Strata units (Inkling, uncensored)
+that are not part of this repo.
 
 ## Benchmarks
 
