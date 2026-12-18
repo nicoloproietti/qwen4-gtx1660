@@ -1,153 +1,199 @@
-# Qwen4-35B-A3B su una GTX 1660 SUPER (6 GB) + 16 GB di RAM
+# Qwen4-35B-A3B on a GTX 1660 SUPER
 
-Appunti, configurazioni e script per far girare **Qwen4-35B-A3B** (MoE, ~3B parametri attivi,
-quantizzazione GSQ-RCO IQ2_S) su un PC fisso modesto, usato come server per **opencode** e Open WebUI.
-Tutto è misurato su questa macchina: i numeri sono reali e i test sono nella cartella `bench/`.
+**Running a 35B mixture-of-experts model as a coding-agent backend on a 6 GB GPU and 16 GB of RAM.**
+
+> 🇮🇹 [Versione italiana](README.it.md)
+
+This repository collects the configuration, scripts and measurements behind a home LLM server
+that runs **Qwen4-35B-A3B** (MoE, ~3B active parameters, GSQ-RCO IQ2_S GGUF) for
+[opencode](https://opencode.ai) and Open WebUI. Every number below was measured on this
+machine, and the scripts that produced them are in [`bench/`](bench/).
+
+## Highlights
+
+- **6× faster prompt processing** by switching engine: GTX 16-series cards have no tensor cores,
+  and engines that use tensor-core `mma` instructions on them crawl through prefill.
+  [RustingStrata](https://github.com/RustingStudio/RustingStrata) has a CUDA-core path for these
+  cards and reads prompts at ~550 tok/s instead of 89.
+- **~50 tok/s generation** with 128k context, after moving the KV cache to host RAM and halving
+  the prefill chunk so that more experts fit in VRAM.
+- **Hibernation proxy**: saves the live conversation to disk and restores it, so switching
+  sessions or restarting the engine does not mean re-reading 30-100k tokens.
+- **Prewarm**: after an engine restart, the first new opencode session starts in 9 s instead of 67 s.
+- **Two models from one server**: the stock and the uncensored Qwen4 behind a router, selected by
+  the `model` field of each request.
+
+## Results
+
+| Engine | Prefill (4k-token prompt) | Decode, prose | Decode, file rewrite | Rewrite a function with ~6k tokens of context (wall time) |
+|---|---:|---:|---:|---:|
+| Strata 0.1.83 ([profile](strata/qwen4-iq2s-mtp.json)) | 89 tok/s | 54 tok/s | 73 tok/s | 81 s |
+| **RustingStrata 1.8.6** ([`serve.sh`](rustingstrata/serve.sh)) | **~550 tok/s** | 53 tok/s | 50 tok/s | **~17 s** |
+
+For an agent that sends a 5-7k-token system prompt, reads files and command output on every turn,
+prefill speed dominates. In short chats the two engines are roughly even.
 
 ## Hardware
 
-| | |
+| Component | Details |
 |---|---|
-| GPU | GTX 1660 SUPER 6 GB (Turing TU116, **senza tensor core**), PCIe 3.0 x16 |
-| CPU | Intel i5-10400 (6 core) |
-| RAM | 2×8 GB DDR4-3200 |
-| OS | Debian 13, server headless, raggiunto via Tailscale |
+| GPU | NVIDIA GTX 1660 SUPER, 6 GB (Turing TU116, **no tensor cores**), PCIe 3.0 x16 |
+| CPU | Intel Core i5-10400 (6 cores / 12 threads) |
+| RAM | 2 × 8 GB DDR4-3200 |
+| OS | Debian 13, headless, reached over Tailscale |
 
-## Schema
+## Architecture
 
 ```
-opencode (portatile) ──> proxy di ibernazione :8091 ──> motore :8090 (Strata oppure RustingStrata)
-Open WebUI ───────────────────────────────────────────> motore :8090
+┌────────────┐       ┌──────────────────────┐       ┌──────────────────────────────┐
+│  opencode  │──────▶│  hibernation proxy   │──────▶│  engine on :8090             │
+│  (laptop)  │       │  :8091               │       │  RustingStrata (router) or   │
+└────────────┘       │  save/restore, warm  │       │  Strata                      │
+                     └──────────────────────┘       └──────────────────────────────┘
+┌────────────┐                                                   ▲
+│ Open WebUI │───────────────────────────────────────────────────┘
+└────────────┘
 ```
 
-## Risultato principale: il motore conta più di ogni parametro
+## Repository layout
 
-Le GTX 16xx dichiarano compute capability 7.5 come le RTX 20xx, ma non hanno tensor core.
-I motori che usano le istruzioni `mma` dei tensor core su queste schede vanno molto piano nella
-**lettura del prompt** (prefill). RustingStrata ha un percorso dedicato (CUDA-core FMA, PR #134)
-che si attiva da solo sulle GTX 16.
+```
+.
+├── rustingstrata/   serve.sh, router.conf, systemd unit, calibration result
+├── strata/          Strata profile and systemd unit (the previous engine)
+├── proxy/           hibernation proxy (Python, stdlib only) and its unit
+├── opencode/        opencode config and a model-fallback plugin for opencode 2.x
+├── bench/           prefill/decode benchmarks and A/B scripts
+└── system/          GPU power limit unit, sysctl
+```
 
-| Motore | Lettura prompt (4k token) | Scrittura testo | Scrittura riscrittura file | Riscrittura di una funzione con ~6k token di contesto, tempo totale |
-|---|---|---|---|---|
-| Strata 0.1.83 (profilo in `strata/`) | 89 t/s | 54 t/s | 73 t/s | 81 s |
-| RustingStrata 1.8.6 (`--chunk 2048`) | **~550 t/s** | 53 t/s | 50 t/s | **~17 s** |
+## Quick start (RustingStrata)
 
-- Con Strata la GPU risulta "occupata al 100%" in lettura, ma assorbe ~65 W (contro ~110 W in
-  scrittura) con la memoria al 4%: la scheda è sottoutilizzata, il limite è il software.
-- Per opencode (prompt di sistema da 5-7k token, file, output dei comandi) RustingStrata è
-  nettamente meglio. Nelle chat brevi i due sono quasi alla pari.
+The model is the same GGUF Strata uses; no new download is needed. No root access is required.
 
-## Strata (`strata/`)
+1. **Install the binary** from the
+   [releases](https://github.com/RustingStudio/RustingStrata/releases) (`rustingstrata-linux-x86_64`).
+2. **Get NVRTC without the CUDA toolkit**: download the `nvidia-cuda-nvrtc` wheel from PyPI, extract
+   `libnvrtc.so.13` and `libnvrtc-builtins.so.*`, add a `libnvrtc.so` symlink, and point
+   `STRATA_NVRTC` / `LD_LIBRARY_PATH` at it (see [`serve.sh`](rustingstrata/serve.sh)).
+3. **Name the shards**: the second part of the GGUF is the 41 GB n-gram table
+   (`Qwen4-35B-A3B-ngram-BF16.gguf`). RustingStrata looks for `...-00002-of-00002.gguf`, so create a
+   folder with two symlinks using those names.
+4. **Calibrate once** (about 10 minutes per model):
+   ```bash
+   rustingstrata calibrate --model model/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf --ctx 131072 --kv q4
+   ```
+5. **Run it** as a user service:
+   ```bash
+   cp rustingstrata/rustingstrata.service ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   systemctl --user start rustingstrata     # stops strata-qwen4 and takes port 8090
+   systemctl --user start strata-qwen4      # switch back to Strata
+   ```
 
-Profilo `qwen4-iq2s-mtp.json`, servizio utente `strata-qwen4.service`.
+## Tuning notes
 
-Cosa ha funzionato:
-- `--spec 2` con MTP: ~41 → ~49 t/s rispetto a `--spec 4`.
-- `--prompt-cache-every 2048` + `--prompt-cache-spread`: ritorno a una conversazione parcheggiata 70 s → 24 s.
-- `--conversation-cache-min-free-mib 768` (il default 2560 bloccava il parcheggio con 16 GB di RAM).
-- `STRATA_RAM_KEEP_GIB=4`: RAM disponibile 1,5 → 3-4 GB senza perdita di velocità.
-- `slot_save_path`: salvataggio/ripristino delle conversazioni su disco (usato dal proxy).
+### RustingStrata
 
-Cosa **non** ha cambiato niente (entro il rumore): `--spec 3`, `--spec-min-p` 0.2/0.5/0.65,
-`--mtp-q4 proj`, `--prefill 4096/auto/1024`, `--kv int8` (peggio), `STRATA_PREFILL_MMQ`,
-`STRATA_SELECT_SIMT`, `STRATA_PREFILL_CPU_SHARE=0`, `--lookup-chain 4`, `--spec-long-ctx 4096`,
-`--lookup-max-t 16`, `STRATA_PF_FUSED*` (SM75, SM75_IQ, IQ2S), limite di potenza 125 → 135 W.
-Da confermare: `STRATA_EXP_MODE=8` (+12% in scrittura su una sola prova).
+128k context, q4 KV cache; decode measured on a warm model.
 
-Da non fare mai: togliere `--mtp`/`--spec` o mettere `--spec 1` (il motore esce con codice 2 e
-il servizio va in loop di riavvii).
-
-## RustingStrata (`rustingstrata/`)
-
-Carica lo stesso GGUF di Strata. Installazione senza sudo:
-
-1. Binario: `rustingstrata-linux-x86_64` dalle release di GitHub (lo script ufficiale `install.sh`
-   scarica solo quello).
-2. NVRTC: non serve il CUDA toolkit, basta la wheel `nvidia-cuda-nvrtc` da PyPI; estrarre
-   `libnvrtc.so.13` e `libnvrtc-builtins.so.*`, creare il link `libnvrtc.so` e passare
-   `STRATA_NVRTC` / `LD_LIBRARY_PATH` (vedi `serve.sh`).
-3. Il GGUF a due parti: la seconda è la tabella n-gram (`Qwen4-35B-A3B-ngram-BF16.gguf`, 41 GB).
-   RustingStrata la cerca come `...-00002-of-00002.gguf`, quindi basta una cartella con due link
-   simbolici con quei nomi.
-4. `rustingstrata calibrate --model ... --ctx 131072 --kv q4` (circa 10 minuti), risultato in
-   `calibration-qwen4-iq2s.json`.
-
-Prove fatte (contesto 128k, KV q4, scrittura misurata a modello caldo):
-
-| Configurazione | Testo | Riscrittura file | Contesto lungo | Lettura |
-|---|---|---|---|---|
-| calibrata (chunk 4096, mtp 1) | 47 | 45 | 44 | ~580 |
-| **+ `--chunk 2048`** (scelta attuale) | **53** | **50** | **50** | ~550 |
+| Configuration | Prose | File rewrite | Long context | Prefill |
+|---|---:|---:|---:|---:|
+| calibrated (chunk 4096, MTP 1) | 47 | 45 | 44 | ~580 |
+| **+ `--chunk 2048`** (current) | **53** | **50** | **50** | ~550 |
 | + `--fast-cpu` | 54 | 50 | 49 | ~520 |
-| + `--tail-skip 6` (approssimato, salta esperti poco importanti) | 57 | 55 | 56 | ~525 |
-| KV in VRAM invece che in RAM | 41 | 44 | 38 | ~580 |
-| `--spec-type ngram-mod` (spegne MTP) | 36 | 43 | — | ~600 |
+| + `--tail-skip 6` (approximate) | 57 | 55 | 56 | ~525 |
+| KV cache in VRAM instead of host RAM | 41 | 44 | 38 | ~580 |
+| `--spec-type ngram-mod` (turns MTP off) | 36 | 43 | — | ~600 |
 
-- `STRATA_KV_HOST=all` (KV in RAM) lascia più VRAM agli esperti: è il collo di bottiglia della
-  scrittura, perché gli esperti che non stanno in VRAM vengono calcolati sulla CPU.
-- `--chunk 2048` dimezza il buffer di lettura (1142 → 611 MB) e porta gli esperti in VRAM da 1787
-  a 2378: +13% in scrittura, -5% in lettura.
-- **Mai** forzare `--vram-margin` (128 o 320): diventa un limite rigido e i prompt lunghi
-  falliscono con "out of memory" (HTTP 500).
-- La versione uncensored (abliterated) dello stesso modello: la calibrazione sceglie `mtp 0`
-  (la testa MTP originale non va d'accordo con i pesi modificati), quindi scrive più lenta (~37-42 t/s).
+- **Decode is bound by expert placement.** Experts that do not fit in VRAM run on the CPU, so
+  anything that frees VRAM helps: `STRATA_KV_HOST=all` moves the KV cache to host RAM, and
+  `--chunk 2048` halves the prefill buffer (1142 → 611 MB), raising the experts on the GPU from
+  1787 to 2378 (+13% decode, −5% prefill).
+- **Do not force `--vram-margin`.** Once given, it becomes a hard floor, and long prompts fail with
+  "out of memory" (HTTP 500). Both 128 and 320 failed on a 6.9k-token prompt.
+- `--tail-skip 6` skips the two lowest-ranked experts when they are not in VRAM. It is faster but
+  approximate; its quality cost was not measured, so it is off by default.
+- The uncensored (abliterated) variant calibrates to `mtp 0`: the original MTP head no longer
+  matches the modified weights, so it decodes at ~37-42 tok/s.
 
-Due modelli dallo stesso server: `serve.sh` usa `--router router.conf`. Il campo `model` della
-richiesta sceglie `qwen4-35b-a3b` o `qwen4-35b-a3b-uncensored` (ne resta caricato uno alla volta;
-il cambio richiede circa 6 s). I flag sopra la prima sezione valgono per tutti i modelli, e ogni
-modello usa il proprio file di calibrazione.
+### Strata
 
-Passare da un motore all'altro (servizi utente in conflitto tra loro):
+What helped:
 
-```
-systemctl --user start rustingstrata    # ferma strata-qwen4 e prende la porta 8090
-systemctl --user start strata-qwen4     # torna a Strata
-```
+| Change | Effect |
+|---|---|
+| `--spec 2` with MTP | ~41 → ~49 tok/s decode compared with `--spec 4` |
+| `--prompt-cache-every 2048` + `--prompt-cache-spread` | returning to a parked conversation: 70 s → 24 s |
+| `--conversation-cache-min-free-mib 768` | the default (2560) prevented parking on a 16 GB machine |
+| `STRATA_RAM_KEEP_GIB=4` | available RAM 1.5 → 3-4 GB at no speed cost |
+| `slot_save_path` | conversation save/restore to disk, used by the proxy |
 
-## Proxy di ibernazione (`proxy/`)
+What made no measurable difference: `--spec 3`, `--spec-min-p` 0.2/0.5/0.65, `--mtp-q4 proj`,
+`--prefill 4096/auto/1024`, `--kv int8` (slower), `STRATA_PREFILL_MMQ`, `STRATA_SELECT_SIMT`,
+`STRATA_PREFILL_CPU_SHARE=0`, `--lookup-chain 4`, `--spec-long-ctx 4096`, `--lookup-max-t 16`,
+`STRATA_PF_FUSED*` (SM75, SM75_IQ, IQ2S), and raising the GPU power limit from 125 to 135 W.
+`STRATA_EXP_MODE=8` gave +12% decode in a single run and is still unconfirmed.
 
-`hibernate_proxy.py` (solo libreria standard di Python) sta tra opencode e il motore, sulla porta 8091.
-Con una lettura a 85 t/s perdere la conversazione dalla memoria del motore costava minuti, quindi il proxy:
+Never remove `--mtp`/`--spec` or set `--spec 1` on the live service: the engine exits with code 2
+and systemd restarts it in a loop.
 
-- salva la conversazione su disco (`POST /slots/0?action=save`) dopo 20 s di inattività o prima che
-  un'altra la sostituisca, e la ripristina quando la richiesta la continua esattamente;
-- dopo un riavvio di Strata fa rileggere da solo l'ultimo prompt di sistema di opencode
-  ("preriscaldamento"): prima sessione nuova 67 s → 9 s; una richiesta vera lo interrompe subito;
-- inserisce il `system_prompt` impostato nelle opzioni del modello in opencode.
+**Why Strata is slow at prefill here:** during prefill the GPU reports 100% utilization but draws
+~65 W (versus ~110 W while decoding) with 4% memory-controller load. The card is underused: the
+limit is the tensor-core code path running on hardware without tensor cores, not the hardware itself.
 
-Usa `GET /v1/status`, che esiste solo in Strata: con RustingStrata inoltra e basta (il salvataggio
-su disco andrebbe adattato a `/health` e `/slots`, oppure sostituito con `--prompt-cache` e
-`--slot-save-path` di RustingStrata).
+## Hibernation proxy
 
-## opencode (`opencode/`)
+[`proxy/hibernate_proxy.py`](proxy/hibernate_proxy.py) sits between opencode and the engine on port
+8091 and uses only the Python standard library.
 
-- `opencode.json`: agente `local` sul server, che legge da solo file e log (con RustingStrata la
-  lettura è veloce) e fa anche la compattazione. Solo le ricerche web vanno al subagente `reader`
-  su un modello cloud gratuito, che non ha accesso ai file locali. Titoli disattivati.
-- `model-fallback.js` + `model-fallback.json`: plugin per opencode 2.x che, in caso di errore 429,
-  passa al modello successivo della catena (solo per i subagenti, mai per l'agente locale).
+- **Hibernate**: saves the live conversation with `POST /slots/0?action=save` after 20 s idle or
+  before another conversation replaces it, and restores it only when a request continues it exactly.
+  Restoring ~5k tokens takes 0.16 s.
+- **Prewarm**: keeps the last opencode prefix (tools + system message) and, when the engine comes up
+  fresh, has it read that prefix alone. A real request cancels the prewarm immediately.
+- **System prompt injection**: prepends the `system_prompt` set in the opencode model options.
 
-Sostituire `AISERVER_IP` con l'indirizzo del server.
+It relies on Strata's `GET /v1/status`. With RustingStrata it only forwards requests; adapting it to
+`/health` and `/slots`, or using RustingStrata's own `--prompt-cache` and `--slot-save-path`, is
+left to do. With ~550 tok/s prefill it matters much less.
 
-## Sistema (`system/`)
+## opencode setup
 
-- `gpu-powerlimit.service`: limite di potenza della GPU a 135 W (nessun guadagno misurabile, la
-  scheda assorbe ~110 W).
-- `99-llm.conf`: `vm.swappiness=10`.
-- Orologio: il PC veniva da Windows, che salva l'ora locale nell'orologio interno; su Linux serve
-  `systemd-timesyncd` attivo (`timedatectl set-ntp true`).
+- [`opencode/opencode.json`](opencode/opencode.json): the `local` agent runs on the server, reads
+  files and logs itself and compacts locally. Web searches go to a `reader` subagent on a free cloud
+  model, which has no access to local files. Session titles are disabled.
+- [`opencode/model-fallback.js`](opencode/model-fallback.js): a plugin for opencode 2.x that, on a
+  429, moves the subagent to the next model in
+  [`model-fallback.json`](opencode/model-fallback.json). It never switches the local agent.
 
-## Benchmark (`bench/`)
+Replace `AISERVER_IP` with your server's address.
 
-- `pfbench.py` / `pfbench_rs.py`: due prompt nuovi da ~4k token (lettura) + una risposta breve con
-  controllo di correttezza (scrittura).
-- `bench.py` / `bench_rs.py`: riscrittura di un file breve, testo libero, riscrittura di una funzione
-  con ~6-7k token di contesto, a temperatura 0, due ripetizioni.
-- `ab.sh`, `ab_env.sh`, `rs_d.sh`: confronti A/B che modificano il profilo o le opzioni, riavviano
-  il motore e rimettono sempre la configurazione buona alla fine.
+## Benchmarks
 
-## Cosa aiuterebbe davvero
+| Script | What it measures |
+|---|---|
+| `pfbench.py`, `pfbench_rs.py` | two fresh ~4k-token prompts (prefill) plus a short answer with a correctness check (decode) |
+| `bench.py`, `bench_rs.py` | rewriting a short file, free prose, and rewriting a function with ~6-7k tokens of context; temperature 0, two runs each |
+| `ab.sh`, `ab_env.sh`, `rs_d.sh` | A/B runs that change one option, restart the engine, benchmark, and always restore the known-good configuration |
 
-Con 6 GB di VRAM la scrittura è limitata dagli esperti che non ci stanno. Una GPU con più VRAM e
-con i tensor core (per esempio una RTX 3060 12 GB usata) è il salto più grande: nelle note di
-Strata un PC con 16 GB di RAM e una 3060 legge circa 1500 t/s e scrive circa 76 t/s.
+## System
+
+- [`system/gpu-powerlimit.service`](system/gpu-powerlimit.service): sets a 135 W power limit. It
+  gave no measurable gain, because the card draws ~110 W anyway.
+- [`system/99-llm.conf`](system/99-llm.conf): `vm.swappiness=10`.
+- If the machine used to run Windows, its hardware clock may be in local time: enable
+  `systemd-timesyncd` (`timedatectl set-ntp true`).
+
+## What would actually help
+
+With 6 GB of VRAM, decode is limited by the experts that do not fit. A GPU with more VRAM *and*
+tensor cores is the biggest jump: Strata's release notes report a 16 GB-RAM PC with an RTX 3060
+12 GB reading ~1500 tok/s and writing ~76 tok/s.
+
+## Acknowledgements
+
+- [RustingStrata](https://github.com/RustingStudio/RustingStrata), and its
+  [PR #134](https://github.com/RustingStudio/RustingStrata/pull/134), the CUDA-core FMA path for GTX 16 cards.
+- [Strata](https://github.com/Niko1221/Strata), the engine this setup started on.
+- [opencode](https://opencode.ai) and [SearXNG](https://github.com/searxng/searxng).
