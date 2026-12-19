@@ -17,9 +17,6 @@ machine, and the scripts that produced them are in [`bench/`](bench/).
   cards and reads prompts at ~550 tok/s instead of 89.
 - **~50-55 tok/s generation** with 128k context, after moving the KV cache to host RAM, halving
   the prefill chunk so that more experts fit in VRAM, and skipping low-weight experts that miss VRAM.
-- **Hibernation proxy** (Strata): saves the live conversation to disk and restores it, so switching
-  sessions or restarting the engine does not mean re-reading 30-100k tokens.
-- **Prewarm** (Strata): after an engine restart, the first new opencode session starts in 9 s instead of 67 s.
 - **Conversations survive restarts**: RustingStrata's `--prompt-cache` writes the recent conversation
   states to disk and takes them back after an engine restart.
 - **Two models from one server**: the stock and the uncensored Qwen4 behind a router, selected by
@@ -64,15 +61,13 @@ are still ahead: they have tensor cores and two more gigabytes for experts.
 ## Architecture
 
 ```
-┌────────────┐       ┌──────────────────────┐       ┌──────────────────────────────┐
-│  opencode  │──────▶│  hibernation proxy   │──────▶│  engine on :8090             │
-│  (laptop)  │       │  :8091               │       │  RustingStrata (router) or   │
-└────────────┘       │  save/restore + warm │       │  Strata                      │
-                     │  (Strata only)       │       └──────────────────────────────┘
-                     └──────────────────────┘                    ▲
-┌────────────┐                                                   │
-│ Open WebUI │───────────────────────────────────────────────────┘
-└────────────┘
+┌────────────┐       ┌───────────────────────────────────────┐
+│  opencode  │──────▶│  engine on :8090                      │
+│  (laptop)  │       │  RustingStrata (router: stock +       │
+└────────────┘       │  uncensored), prompt cache on disk    │
+┌────────────┐       │  (Strata as a fallback, same port)    │
+│ Open WebUI │──────▶│                                       │
+└────────────┘       └───────────────────────────────────────┘
 ```
 
 ## Repository layout
@@ -81,7 +76,6 @@ are still ahead: they have tensor cores and two more gigabytes for experts.
 .
 ├── rustingstrata/   serve.sh, router.conf, systemd unit, calibration result
 ├── strata/          Strata profile and systemd unit (previous engine, kept as a fallback)
-├── proxy/           hibernation proxy (Python, stdlib only) and its unit
 ├── opencode/        opencode config and a model-fallback plugin for opencode 2.x
 ├── bench/           prefill/decode benchmarks and A/B scripts
 └── system/          GPU power limit unit, sysctl
@@ -174,7 +168,7 @@ The engine used before RustingStrata, now kept as a fallback. What helped:
 | `--prompt-cache-every 2048` + `--prompt-cache-spread` | returning to a parked conversation: 70 s → 24 s |
 | `--conversation-cache-min-free-mib 768` | the default (2560) prevented parking on a 16 GB machine |
 | `STRATA_RAM_KEEP_GIB=4` | available RAM 1.5 → 2.6-3.8 GB at no speed cost |
-| `slot_save_path` | conversation save/restore to disk, used by the proxy |
+| `slot_save_path` | conversation save/restore to disk (`/slots`) |
 
 What made no measurable difference: `--spec 3`, `--spec-min-p` 0.2/0.5/0.65, `--mtp-q4 proj`,
 `--prefill 4096/auto/1024`, `--kv int8` (slower), `STRATA_PREFILL_MMQ`, `STRATA_SELECT_SIMT`,
@@ -188,21 +182,6 @@ and systemd restarts it in a loop.
 **Why Strata is slow at prefill here:** during prefill the GPU reports 100% utilization but draws
 ~65 W (versus ~110 W while decoding) with 4% memory-controller load. The card is underused: the
 limit is the tensor-core code path running on hardware without tensor cores, not the hardware itself.
-
-## Hibernation proxy
-
-[`proxy/hibernate_proxy.py`](proxy/hibernate_proxy.py) sits between opencode and the engine on port
-8091 and uses only the Python standard library.
-
-- **Hibernate**: saves the live conversation with `POST /slots/0?action=save` after 20 s idle or
-  before another conversation replaces it, and restores it only when a request continues it exactly.
-  Restoring ~5k tokens takes 0.16 s.
-- **Prewarm**: keeps the last opencode prefix (tools + system message) and, when the engine comes up
-  fresh, has it read that prefix alone. A real request cancels the prewarm immediately.
-- **System prompt injection**: prepends the `system_prompt` set in the opencode model options.
-
-It relies on Strata's `GET /v1/status`. With RustingStrata it only forwards requests: RustingStrata's
-own `prompt-cache` (in `router.conf`) now keeps recent conversations on disk across restarts instead.
 
 ## opencode setup
 
@@ -223,7 +202,10 @@ units (Inkling, uncensored) that are not part of this repo.
 |---|---|
 | `pfbench.py`, `pfbench_rs.py` | two fresh ~4k-token prompts (prefill) plus a short answer with a correctness check (decode) |
 | `bench.py`, `bench_rs.py` | rewriting a short file, free prose, and rewriting a function with ~6-7k tokens of context; temperature 0, two runs each |
-| `ab.sh`, `ab_env.sh`, `rs_d.sh`, `ab_unc.sh` | A/B runs that change one option, restart the engine, benchmark, and always restore the known-good configuration. `ab_unc.sh` waits for five idle minutes first and stops if a user request arrives. |
+| `ab.sh`, `ab_env.sh`, `rs_d.sh`, `ab_unc.sh` | A/B runs that change one option, restart the engine, benchmark, and always restore the known-good configuration. `ab_unc.sh` waits for five idle minutes first. |
+
+The decode benchmarks use a ~550-line Python file on the server as sample input
+(`/srv/llm/strata/hibernate_proxy.py`, an old helper kept there); any file of similar size works.
 
 ## System
 

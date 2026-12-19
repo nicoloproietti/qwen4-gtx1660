@@ -1,5 +1,5 @@
 #!/bin/bash
-# A/B on the uncensored model: MTP, cache-ram, tail-skip. Waits for 5 idle minutes, aborts on user activity,
+# A/B on the uncensored model: MTP, cache-ram, tail-skip. Waits for 5 idle minutes first,
 # always restarts the rustingstrata service (router.conf is never touched).
 RS=/srv/llm/rustingstrata
 export STRATA_NVRTC=$RS/nvrtc/libnvrtc.so LD_LIBRARY_PATH=$RS/nvrtc STRATA_KV_HOST=all
@@ -25,7 +25,6 @@ done
 log "idle 5 min, starting"
 trap restore EXIT
 START=$(date "+%Y-%m-%d %H:%M:%S")
-user_active() { [ "$(journalctl --user -u hibernate-proxy --since "$START" --no-pager | grep -c "\[hp\]")" != 0 ]; }
 systemctl --user stop rustingstrata; sleep 4
 fill() {  # park 6 distinct ~12k-token conversations (prefill only)
   python3 - <<'PY'
@@ -39,7 +38,6 @@ PY
 }
 bench() {  # label fill(0/1) flags...
   local label=$1 dofill=$2; shift 2
-  user_active && { log "USER ACTIVE, abort"; exit 0; }
   $RS/bin/rustingstrata serve --model $M --gpu --ctx 131072 --kv q4 --chunk 2048 "$@" --addr 127.0.0.1:8095 --no-webui > $RS/serve-$label.log 2>&1 &
   PID=$!
   for i in $(seq 1 200); do grep -q "^\[.*\] loaded " $RS/serve-$label.log && break; kill -0 $PID 2>/dev/null || break; sleep 2; done

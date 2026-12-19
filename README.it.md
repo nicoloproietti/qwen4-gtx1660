@@ -18,9 +18,8 @@ Tutto è misurato su questa macchina: i numeri sono reali e i test sono nella ca
 ## Schema
 
 ```
-opencode (portatile) ──> proxy di ibernazione :8091 ──> motore :8090 (Strata oppure RustingStrata)
-                          (salvataggio e preriscaldamento solo con Strata)
-Open WebUI ───────────────────────────────────────────> motore :8090
+opencode (portatile) ──> motore :8090 (RustingStrata con router e salvataggio su disco; Strata di riserva)
+Open WebUI ───────────> motore :8090
 ```
 
 ## Risultato principale: il motore conta più di ogni parametro
@@ -67,7 +66,7 @@ Cosa ha funzionato:
 - `--prompt-cache-every 2048` + `--prompt-cache-spread`: ritorno a una conversazione parcheggiata 70 s → 24 s.
 - `--conversation-cache-min-free-mib 768` (il default 2560 bloccava il parcheggio con 16 GB di RAM).
 - `STRATA_RAM_KEEP_GIB=4`: RAM disponibile 1,5 → 2,6-3,8 GB senza perdita di velocità.
-- `slot_save_path`: salvataggio/ripristino delle conversazioni su disco (usato dal proxy).
+- `slot_save_path`: salvataggio/ripristino delle conversazioni su disco (`/slots`).
 
 Cosa **non** ha cambiato niente (entro il rumore): `--spec 3`, `--spec-min-p` 0.2/0.5/0.65,
 `--mtp-q4 proj`, `--prefill 4096/auto/1024`, `--kv int8` (peggio), `STRATA_PREFILL_MMQ`,
@@ -155,20 +154,6 @@ systemctl --user start strata-qwen4     # passa temporaneamente a Strata
 systemctl --user start rustingstrata    # torna a RustingStrata
 ```
 
-## Proxy di ibernazione (`proxy/`)
-
-`hibernate_proxy.py` (solo libreria standard di Python) sta tra opencode e il motore, sulla porta 8091.
-Con una lettura a 85 t/s perdere la conversazione dalla memoria del motore costava minuti, quindi il proxy:
-
-- salva la conversazione su disco (`POST /slots/0?action=save`) dopo 20 s di inattività o prima che
-  un'altra la sostituisca, e la ripristina quando la richiesta la continua esattamente;
-- dopo un riavvio di Strata fa rileggere da solo l'ultimo prompt di sistema di opencode
-  ("preriscaldamento"): prima sessione nuova 67 s → 9 s; una richiesta vera lo interrompe subito;
-- inserisce il `system_prompt` impostato nelle opzioni del modello in opencode.
-
-Usa `GET /v1/status`, che esiste solo in Strata: con RustingStrata inoltra e basta. Il salvataggio su
-disco delle conversazioni recenti ora lo fa RustingStrata stesso, con `prompt-cache` in `router.conf`.
-
 ## opencode (`opencode/`)
 
 - `opencode.json`: agente `local` sul server, che legge da solo file e log (con RustingStrata la
@@ -196,7 +181,10 @@ Strata (Inkling, uncensored) che non fanno parte della repo.
 - `bench.py` / `bench_rs.py`: riscrittura di un file breve, testo libero, riscrittura di una funzione
   con ~6-7k token di contesto, a temperatura 0, due ripetizioni.
 - `ab.sh`, `ab_env.sh`, `rs_d.sh`, `ab_unc.sh`: confronti A/B che modificano il profilo o le opzioni, riavviano
-  il motore e rimettono sempre la configurazione buona alla fine. `ab_unc.sh` aspetta prima 5 minuti di inattività e si ferma se arriva una richiesta.
+  il motore e rimettono sempre la configurazione buona alla fine. `ab_unc.sh` aspetta prima 5 minuti di inattività.
+
+I benchmark di scrittura usano come testo di prova un file Python di ~550 righe sul server
+(`/srv/llm/strata/hibernate_proxy.py`, un vecchio script lasciato lì); va bene qualsiasi file simile.
 
 ## Cosa aiuterebbe davvero
 

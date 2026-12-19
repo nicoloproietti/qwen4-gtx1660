@@ -7,7 +7,7 @@
       "npm": "@ai-sdk/openai-compatible",
       "name": "AI Server (RustingStrata)",
       "options": {
-        "baseURL": "http://AISERVER_IP:8091/v1",
+        "baseURL": "http://AISERVER_IP:8090/v1",
         "apiKey": "local"
       },
       "models": {
@@ -25,9 +25,6 @@
           "limit": {
             "context": 131072,
             "output": 8192
-          },
-          "options": {
-            "system_prompt": ""
           },
           "interleaved": {
             "field": "reasoning_content"
@@ -47,9 +44,6 @@
           "limit": {
             "context": 131072,
             "output": 8192
-          },
-          "options": {
-            "system_prompt": ""
           },
           "interleaved": {
             "field": "reasoning_content"

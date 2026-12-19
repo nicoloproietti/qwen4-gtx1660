@@ -5,7 +5,7 @@ import json, sys, time, urllib.request
 LABEL = sys.argv[1]
 RUNS = int(sys.argv[2]) if len(sys.argv) > 2 else 2
 DIRECT = "http://127.0.0.1:8090"
-PROXY = "http://127.0.0.1:8091"
+PROXY = DIRECT
 
 src = open("/srv/llm/strata/hibernate_proxy.py").read()
 lines = src.splitlines()
