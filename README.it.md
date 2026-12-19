@@ -117,14 +117,23 @@ Prove fatte (contesto 128k, KV q4, scrittura misurata a modello caldo):
   `--spec-type ngram-mod`, che occupa VRAM in più.
 - La versione uncensored (abliterated, `Abiray/Qwen4-35B-A3B-GSQ-RCO-Uncensored-abliterated-GGUF`,
   derivata da `OpenUncensored/Qwen4-35B-A3B-Uncensored`): la calibrazione a `--chunk 4096` sceglie
-  `mtp 0` (`calibration-qwen4-uncensored-iq2s.json`) perché il buffer di lettura da 1142 MB lascia
-  poca VRAM per MTP + esperti. Con `--chunk 2048` (~530 MB di VRAM recuperati, 2.278 esperti in GPU),
-  forzare `mtp = 1` nella sezione del modello in `router.conf` batte sia `mtp = 0` sia
-  `--spec-type ngram-mod` su tutti e tre i task, senza OOM sui prompt da 6,9k token:
-  - `mtp = 1` (attivo in `router.conf`): riscrittura file **43,4**, testo **40,2**, contesto lungo **37,8** t/s (lettura **523** t/s, 2.278 esperti in VRAM).
-  - `mtp = 0` (calibrazione base): riscrittura file 37,8, testo 40,0, contesto lungo 36,1 t/s (lettura 533 t/s, 2.505 esperti in VRAM).
-  - `spec-type = ngram-mod` (`draft_max = 8`, spegne MTP): riscrittura file 42,6, testo 35,8, contesto lungo 34,5 t/s (scende a 1.463 esperti in GPU).
-- `cache-ram = 6144` (dal default 4096 MB) tiene più checkpoint di conversazione in RAM host,
+  `mtp 0` (`calibration-qwen4-uncensored-iq2s.json`). Con `--chunk 2048` è la scelta sbagliata: la testa
+  MTP originale va ancora d'accordo con i pesi modificati (99% di bozze accettate nelle riscritture,
+  67-69% nel testo, 86-92% con contesto lungo), quindi `router.conf` forza `mtp = 1` per questo modello.
+  Scrittura in t/s, due ripetizioni, `--chunk 2048`:
+
+  | Uncensored | Riscrittura file | Testo | Contesto lungo | Lettura 4k |
+  |---|---|---|---|---|
+  | **`mtp = 1`** (attivo) | 43,7 / **47,0** | 42,1 / **49,4** | 36,9 / **46,8** | 522-558 |
+  | `mtp = 0` (calibrazione) | 37,2 / 39,9 | 40,2 / 46,3 | 40,7 / 42,0 | 529-581 |
+  | `mtp = 1` + `--tail-skip 6` | 49,0 / 52,5 | 48,1 / 52,9 | 47,4 / 54,6 | 492-557 |
+
+  `spec-type = ngram-mod` (spegne MTP) è più lento: 42,6 / 35,8 / 34,5, e scende a 1.463 esperti in GPU.
+  `--tail-skip 6` è approssimato (salta esperti poco importanti): +12% qui, +8% sul modello normale,
+  costo in qualità non misurato, quindi resta spento.
+- `cache-ram = 6144` (dal default 4096 MB) tiene più checkpoint di conversazione in RAM host. Con sei
+  conversazioni da ~12k token parcheggiate lo swap non è stato usato, la RAM disponibile è rimasta sopra
+  i 12 GB e la scrittura era uguale a `cache-ram = 2048`.
   `slot-save-path = /srv/llm/strata/sessions` abilita il salvataggio `/slots` su disco e
   `--allowed-hosts AISERVER_IP,aiserver` in `serve.sh` evita l'errore HTTP 403 `bad Host header`
   quando si raggiunge `:8090` direttamente via Tailscale/LAN.
@@ -183,8 +192,8 @@ Strata (Inkling, uncensored) che non fanno parte della repo.
   controllo di correttezza (scrittura).
 - `bench.py` / `bench_rs.py`: riscrittura di un file breve, testo libero, riscrittura di una funzione
   con ~6-7k token di contesto, a temperatura 0, due ripetizioni.
-- `ab.sh`, `ab_env.sh`, `rs_d.sh`: confronti A/B che modificano il profilo o le opzioni, riavviano
-  il motore e rimettono sempre la configurazione buona alla fine.
+- `ab.sh`, `ab_env.sh`, `rs_d.sh`, `ab_unc.sh`: confronti A/B che modificano il profilo o le opzioni, riavviano
+  il motore e rimettono sempre la configurazione buona alla fine. `ab_unc.sh` aspetta prima 5 minuti di inattività e si ferma se arriva una richiesta.
 
 ## Cosa aiuterebbe davvero
 

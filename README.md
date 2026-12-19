@@ -135,22 +135,29 @@ The model is the same GGUF Strata uses; no new download is needed. No root acces
 - **Do not force `--vram-margin`.** Once given, it becomes a hard floor, and long prompts fail with
   "out of memory" (HTTP 500). 128 failed on a 6.9k-token prompt, and so did 320 combined with
   `--spec-type ngram-mod`, which needs extra VRAM.
-- `--tail-skip 6` skips the two lowest-ranked experts when they are not in VRAM. It is faster but
-  approximate; its quality cost was not measured, so it is off by default.
+- `--tail-skip 6` skips the two lowest-ranked experts when they are not in VRAM. It is faster
+  (about +8% on the stock model, +12% on the uncensored one) but approximate; its quality cost was
+  not measured, so it is off by default.
 - The uncensored (abliterated) variant (`Abiray/Qwen4-35B-A3B-GSQ-RCO-Uncensored-abliterated-GGUF`,
   derived from `OpenUncensored/Qwen4-35B-A3B-Uncensored`) calibrates to `mtp 0` at `--chunk 4096`
-  ([`calibration-qwen4-uncensored-iq2s.json`](rustingstrata/calibration-qwen4-uncensored-iq2s.json)),
-  where the 1142 MB prefill buffer leaves too little VRAM for MTP + experts. Once `--chunk 2048`
-  frees ~530 MB of VRAM (2,278 experts on GPU), overriding `mtp = 1` in `router.conf` beats both
-  the `mtp = 0` baseline and `--spec-type ngram-mod` across all three tasks without OOM on 6.9k-token
-  prompts:
-  - `mtp = 1` (active in `router.conf`): file rewrite **43.4**, prose **40.2**, long context **37.8** tok/s (prefill **523** tok/s, 2,278 experts in VRAM).
-  - `mtp = 0` (calibrated baseline): file rewrite 37.8, prose 40.0, long context 36.1 tok/s (prefill 533 tok/s, 2,505 experts in VRAM).
-  - `spec-type = ngram-mod` (`draft_max = 8`, turns MTP off): file rewrite 42.6, prose 35.8, long context 34.5 tok/s (drops GPU experts to 1,463).
+  ([`calibration-qwen4-uncensored-iq2s.json`](rustingstrata/calibration-qwen4-uncensored-iq2s.json)).
+  That choice is wrong at `--chunk 2048`: the original MTP head still matches the modified weights
+  (99% of drafts accepted on rewrites, 67-69% on prose, 86-92% with long context), so `router.conf`
+  forces `mtp = 1` for this model. Decode in tok/s, two runs each, `--chunk 2048`:
+
+  | Uncensored | File rewrite | Prose | Long context | Prefill 4k |
+  |---|---|---|---|---|
+  | **`mtp = 1`** (active) | 43.7 / **47.0** | 42.1 / **49.4** | 36.9 / **46.8** | 522-558 |
+  | `mtp = 0` (calibrated) | 37.2 / 39.9 | 40.2 / 46.3 | 40.7 / 42.0 | 529-581 |
+  | `mtp = 1` + `--tail-skip 6` | 49.0 / 52.5 | 48.1 / 52.9 | 47.4 / 54.6 | 492-557 |
+
+  `spec-type = ngram-mod` (turns MTP off) was slower: 42.6 / 35.8 / 34.5, with GPU experts down to 1,463.
 - `cache-ram = 6144` (up from the 4096 MB default) keeps more conversation checkpoints in host RAM
-  for opencode branches/edits, `slot-save-path = /srv/llm/strata/sessions` enables `/slots` disk
-  persistence, and `--allowed-hosts AISERVER_IP,aiserver` in `serve.sh` allows direct Tailscale/LAN
-  access to `:8090` without HTTP 403 `bad Host header` errors.
+  for opencode branches and edits. With six parked ~12k-token conversations there was no swap use,
+  available RAM stayed above 12 GB, and decode matched `cache-ram = 2048`.
+  `slot-save-path = /srv/llm/strata/sessions` enables `/slots` disk persistence, and
+  `--allowed-hosts AISERVER_IP,aiserver` in `serve.sh` allows direct Tailscale/LAN access to `:8090`
+  without HTTP 403 `bad Host header` errors.
 
 ### Strata
 
@@ -212,7 +219,7 @@ units (Inkling, uncensored) that are not part of this repo.
 |---|---|
 | `pfbench.py`, `pfbench_rs.py` | two fresh ~4k-token prompts (prefill) plus a short answer with a correctness check (decode) |
 | `bench.py`, `bench_rs.py` | rewriting a short file, free prose, and rewriting a function with ~6-7k tokens of context; temperature 0, two runs each |
-| `ab.sh`, `ab_env.sh`, `rs_d.sh` | A/B runs that change one option, restart the engine, benchmark, and always restore the known-good configuration |
+| `ab.sh`, `ab_env.sh`, `rs_d.sh`, `ab_unc.sh` | A/B runs that change one option, restart the engine, benchmark, and always restore the known-good configuration `ab_unc.sh` waits for five idle minutes first and stops if a user request arrives. |
 
 ## System
 
