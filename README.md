@@ -219,7 +219,7 @@ units (Inkling, uncensored) that are not part of this repo.
 |---|---|
 | `pfbench.py`, `pfbench_rs.py` | two fresh ~4k-token prompts (prefill) plus a short answer with a correctness check (decode) |
 | `bench.py`, `bench_rs.py` | rewriting a short file, free prose, and rewriting a function with ~6-7k tokens of context; temperature 0, two runs each |
-| `ab.sh`, `ab_env.sh`, `rs_d.sh`, `ab_unc.sh` | A/B runs that change one option, restart the engine, benchmark, and always restore the known-good configuration `ab_unc.sh` waits for five idle minutes first and stops if a user request arrives. |
+| `ab.sh`, `ab_env.sh`, `rs_d.sh`, `ab_unc.sh` | A/B runs that change one option, restart the engine, benchmark, and always restore the known-good configuration. `ab_unc.sh` waits for five idle minutes first and stops if a user request arrives. |
 
 ## System
 
