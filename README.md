@@ -15,11 +15,13 @@ machine, and the scripts that produced them are in [`bench/`](bench/).
   and engines that use tensor-core `mma` instructions on them crawl through prefill.
   [RustingStrata](https://github.com/RustingStudio/RustingStrata) has a CUDA-core path for these
   cards and reads prompts at ~550 tok/s instead of 89.
-- **~50 tok/s generation** with 128k context, after moving the KV cache to host RAM and halving
-  the prefill chunk so that more experts fit in VRAM.
+- **~50-55 tok/s generation** with 128k context, after moving the KV cache to host RAM, halving
+  the prefill chunk so that more experts fit in VRAM, and skipping low-weight experts that miss VRAM.
 - **Hibernation proxy** (Strata): saves the live conversation to disk and restores it, so switching
   sessions or restarting the engine does not mean re-reading 30-100k tokens.
 - **Prewarm** (Strata): after an engine restart, the first new opencode session starts in 9 s instead of 67 s.
+- **Conversations survive restarts**: RustingStrata's `--prompt-cache` writes the recent conversation
+  states to disk and takes them back after an engine restart.
 - **Two models from one server**: the stock and the uncensored Qwen4 behind a router, selected by
   the `model` field of each request.
 
@@ -124,7 +126,7 @@ The model is the same GGUF Strata uses; no new download is needed. No root acces
 | calibrated (chunk 4096, MTP 1) | 47 | 45 | 44 | ~580 |
 | **+ `--chunk 2048`** (current) | **53** | **50** | **50** | ~550 |
 | + `--fast-cpu` | 54 | 50 | 49 | ~520 |
-| + `--tail-skip 6` (approximate) | 57 | 55 | 56 | ~525 |
+| + `--tail-skip 6` (approximate, now on) | 57 | 55 | 56 | ~525 |
 | KV cache in VRAM instead of host RAM | 41 | 44 | 38 | ~580 |
 | `--spec-type ngram-mod` (turns MTP off) | 36 | 43 | — | ~600 |
 
@@ -135,9 +137,10 @@ The model is the same GGUF Strata uses; no new download is needed. No root acces
 - **Do not force `--vram-margin`.** Once given, it becomes a hard floor, and long prompts fail with
   "out of memory" (HTTP 500). 128 failed on a 6.9k-token prompt, and so did 320 combined with
   `--spec-type ngram-mod`, which needs extra VRAM.
-- `--tail-skip 6` skips the two lowest-ranked experts when they are not in VRAM. It is faster
-  (about +8% on the stock model, +12% on the uncensored one) but approximate; its quality cost was
-  not measured, so it is off by default.
+- `tail-skip = 6` (on, for both models) skips the two lowest-ranked experts of a token when they are
+  not in VRAM. It is about +8% faster on the stock model and +12% on the uncensored one, but
+  approximate: the output differs slightly from the full model, and the quality cost was not
+  measured. Remove the line from `router.conf` to run every expert.
 - The uncensored (abliterated) variant (`Abiray/Qwen4-35B-A3B-GSQ-RCO-Uncensored-abliterated-GGUF`,
   derived from `OpenUncensored/Qwen4-35B-A3B-Uncensored`) calibrates to `mtp 0` at `--chunk 4096`
   ([`calibration-qwen4-uncensored-iq2s.json`](rustingstrata/calibration-qwen4-uncensored-iq2s.json)).
@@ -147,14 +150,16 @@ The model is the same GGUF Strata uses; no new download is needed. No root acces
 
   | Uncensored | File rewrite | Prose | Long context | Prefill 4k |
   |---|---|---|---|---|
-  | **`mtp = 1`** (active) | 43.7 / **47.0** | 42.1 / **49.4** | 36.9 / **46.8** | 522-558 |
+  | `mtp = 1` | 43.7 / **47.0** | 42.1 / **49.4** | 36.9 / **46.8** | 522-558 |
   | `mtp = 0` (calibrated) | 37.2 / 39.9 | 40.2 / 46.3 | 40.7 / 42.0 | 529-581 |
-  | `mtp = 1` + `--tail-skip 6` | 49.0 / 52.5 | 48.1 / 52.9 | 47.4 / 54.6 | 492-557 |
+  | **`mtp = 1` + `tail-skip = 6`** (active) | 49.0 / **52.5** | 48.1 / **52.9** | 47.4 / **54.6** | 492-557 |
 
   `spec-type = ngram-mod` (turns MTP off) was slower: 42.6 / 35.8 / 34.5, with GPU experts down to 1,463.
 - `cache-ram = 6144` (up from the 4096 MB default) keeps more conversation checkpoints in host RAM
   for opencode branches and edits. With six parked ~12k-token conversations there was no swap use,
   available RAM stayed above 12 GB, and decode matched `cache-ram = 2048`.
+  `prompt-cache = /srv/llm/rustingstrata/prompt-cache/` saves the last conversation and the 4 most
+  recent parked ones to disk (~360 MB a model), so they survive an engine restart.
   `slot-save-path = /srv/llm/strata/sessions` enables `/slots` disk persistence, and
   `--allowed-hosts AISERVER_IP,aiserver` in `serve.sh` allows direct Tailscale/LAN access to `:8090`
   without HTTP 403 `bad Host header` errors.
@@ -196,9 +201,8 @@ limit is the tensor-core code path running on hardware without tensor cores, not
   fresh, has it read that prefix alone. A real request cancels the prewarm immediately.
 - **System prompt injection**: prepends the `system_prompt` set in the opencode model options.
 
-It relies on Strata's `GET /v1/status`. With RustingStrata it only forwards requests; adapting it to
-`/health` and `/slots`, or using RustingStrata's own `--prompt-cache` and `--slot-save-path`, is
-left to do. With ~550 tok/s prefill it matters much less.
+It relies on Strata's `GET /v1/status`. With RustingStrata it only forwards requests: RustingStrata's
+own `prompt-cache` (in `router.conf`) now keeps recent conversations on disk across restarts instead.
 
 ## opencode setup
 

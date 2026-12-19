@@ -104,7 +104,7 @@ Prove fatte (contesto 128k, KV q4, scrittura misurata a modello caldo):
 | calibrata (chunk 4096, mtp 1) | 47 | 45 | 44 | ~580 |
 | **+ `--chunk 2048`** (scelta attuale) | **53** | **50** | **50** | ~550 |
 | + `--fast-cpu` | 54 | 50 | 49 | ~520 |
-| + `--tail-skip 6` (approssimato, salta esperti poco importanti) | 57 | 55 | 56 | ~525 |
+| + `--tail-skip 6` (approssimato, salta esperti poco importanti; ora attivo) | 57 | 55 | 56 | ~525 |
 | KV in VRAM invece che in RAM | 41 | 44 | 38 | ~580 |
 | `--spec-type ngram-mod` (spegne MTP) | 36 | 43 | — | ~600 |
 
@@ -124,16 +124,20 @@ Prove fatte (contesto 128k, KV q4, scrittura misurata a modello caldo):
 
   | Uncensored | Riscrittura file | Testo | Contesto lungo | Lettura 4k |
   |---|---|---|---|---|
-  | **`mtp = 1`** (attivo) | 43,7 / **47,0** | 42,1 / **49,4** | 36,9 / **46,8** | 522-558 |
+  | `mtp = 1` | 43,7 / **47,0** | 42,1 / **49,4** | 36,9 / **46,8** | 522-558 |
   | `mtp = 0` (calibrazione) | 37,2 / 39,9 | 40,2 / 46,3 | 40,7 / 42,0 | 529-581 |
-  | `mtp = 1` + `--tail-skip 6` | 49,0 / 52,5 | 48,1 / 52,9 | 47,4 / 54,6 | 492-557 |
+  | **`mtp = 1` + `tail-skip = 6`** (attivo) | 49,0 / **52,5** | 48,1 / **52,9** | 47,4 / **54,6** | 492-557 |
 
   `spec-type = ngram-mod` (spegne MTP) è più lento: 42,6 / 35,8 / 34,5, e scende a 1.463 esperti in GPU.
-  `--tail-skip 6` è approssimato (salta esperti poco importanti): +12% qui, +8% sul modello normale,
-  costo in qualità non misurato, quindi resta spento.
+  `tail-skip = 6` è attivo per entrambi i modelli: salta i due esperti meno importanti di un token
+  quando non sono in VRAM. +12% qui, +8% sul modello normale, ma è approssimato: il testo cambia un
+  poco rispetto al modello completo e il costo in qualità non è misurato. Per calcolare tutti gli
+  esperti basta togliere la riga da `router.conf`.
 - `cache-ram = 6144` (dal default 4096 MB) tiene più checkpoint di conversazione in RAM host. Con sei
   conversazioni da ~12k token parcheggiate lo swap non è stato usato, la RAM disponibile è rimasta sopra
   i 12 GB e la scrittura era uguale a `cache-ram = 2048`.
+  `prompt-cache = /srv/llm/rustingstrata/prompt-cache/` salva su disco l'ultima conversazione e le 4
+  più recenti parcheggiate (~360 MB per modello), che quindi sopravvivono a un riavvio del motore.
   `slot-save-path = /srv/llm/strata/sessions` abilita il salvataggio `/slots` su disco e
   `--allowed-hosts AISERVER_IP,aiserver` in `serve.sh` evita l'errore HTTP 403 `bad Host header`
   quando si raggiunge `:8090` direttamente via Tailscale/LAN.
@@ -162,9 +166,8 @@ Con una lettura a 85 t/s perdere la conversazione dalla memoria del motore costa
   ("preriscaldamento"): prima sessione nuova 67 s → 9 s; una richiesta vera lo interrompe subito;
 - inserisce il `system_prompt` impostato nelle opzioni del modello in opencode.
 
-Usa `GET /v1/status`, che esiste solo in Strata: con RustingStrata inoltra e basta (il salvataggio
-su disco andrebbe adattato a `/health` e `/slots`, oppure sostituito con `--prompt-cache` e
-`--slot-save-path` di RustingStrata).
+Usa `GET /v1/status`, che esiste solo in Strata: con RustingStrata inoltra e basta. Il salvataggio su
+disco delle conversazioni recenti ora lo fa RustingStrata stesso, con `prompt-cache` in `router.conf`.
 
 ## opencode (`opencode/`)
 
