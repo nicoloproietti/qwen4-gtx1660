@@ -114,6 +114,16 @@ Prove fatte (contesto 128k, KV q4, scrittura misurata a modello caldo):
 - **Mai** forzare `--vram-margin`: diventa un limite rigido e i prompt lunghi falliscono con
   "out of memory" (HTTP 500). 128 è fallito su un prompt da 6,9k token, e anche 320 insieme a
   `--spec-type ngram-mod`, che occupa VRAM in più.
+- `STRATA_ADAPT_EVERY=4 STRATA_ADAPT_SWAPS=16` (in `serve.sh`) fa ricontrollare al motore quali
+  esperti tenere in VRAM ogni 4 passi invece che ogni 16. Scrittura media 51,4 t/s contro 50,0 (sei
+  richieste per prova, modello uncensored) e 50,8 contro ~47,4 sulla prima richiesta dopo l'avvio.
+  Ogni 8 passi con 32 o 64 spostamenti sta a metà (50,3, 51,1).
+- **Provato senza guadagno:** le altre variabili del motore (`STRATA_RPW_*`, `STRATA_GEMV_BLOCK`,
+  `STRATA_MOE_PREFETCH`, `STRATA_HA_NO_STAGE`…), `--chunk dynamic` (lascia solo 1.372 esperti in GPU:
+  40-45 t/s) e quattro modifiche ai kernel CUDA compilate dal sorgente. La migliore toglie l'1,6% del
+  tempo per passo: troppo poco per lasciare il binario ufficiale. Chi compila dal sorgente usi
+  `RUSTFLAGS="-C target-cpu=x86-64-v3"` come la release: `target-cpu=native` del repo è più lento del 22%
+  sull'i5-10400. Il limite resta lo stesso: il 70-80% degli esperti sta in RAM e gira sulla CPU.
 - La versione uncensored (abliterated, `Abiray/Qwen4-35B-A3B-GSQ-RCO-Uncensored-abliterated-GGUF`,
   derivata da `OpenUncensored/Qwen4-35B-A3B-Uncensored`): la calibrazione a `--chunk 4096` sceglie
   `mtp 0` (`calibration-qwen4-uncensored-iq2s.json`). Con `--chunk 2048` è la scelta sbagliata: la testa

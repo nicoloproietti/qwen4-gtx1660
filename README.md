@@ -131,6 +131,17 @@ The model is the same GGUF Strata uses; no new download is needed. No root acces
 - **Do not force `--vram-margin`.** Once given, it becomes a hard floor, and long prompts fail with
   "out of memory" (HTTP 500). 128 failed on a 6.9k-token prompt, and so did 320 combined with
   `--spec-type ngram-mod`, which needs extra VRAM.
+- `STRATA_ADAPT_EVERY=4 STRATA_ADAPT_SWAPS=16` (in `serve.sh`) makes the engine re-check its GPU
+  expert set every 4 steps instead of 16. Decode averaged 51.4 tok/s against 50.0 (six requests each,
+  uncensored model), and 50.8 against ~47.4 on the first request after a start. Every 8 steps with
+  32 or 64 swaps landed in between (50.3, 51.1).
+- **Tried without gain:** the other engine tunables (`STRATA_RPW_*`, `STRATA_GEMV_BLOCK`,
+  `STRATA_MOE_PREFETCH`, `STRATA_HA_NO_STAGE`…), `--chunk dynamic` (the arena leaves only 1,372
+  experts on the GPU: 40-45 tok/s), and four CUDA kernel changes built from source (multi-row GEMV,
+  pipelined loads, two fusions in the hyper-connection path). The best of them saved 1.6% of step
+  time, not enough to leave the official binary. If you build from source, use
+  `RUSTFLAGS="-C target-cpu=x86-64-v3"` like the release: the repo's `target-cpu=native` was 22% slower
+  on the i5-10400. The limit stays the same: 70-80% of the experts live in host RAM and run on the CPU.
 - `tail-skip = 6` (on, for both models) skips the two lowest-ranked experts of a token when they are
   not in VRAM. It is about +8% faster on the stock model and +12% on the uncensored one, but
   approximate: the output differs slightly from the full model, and the quality cost was not
